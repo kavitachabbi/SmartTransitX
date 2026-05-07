@@ -272,12 +272,25 @@ export default function TrafficCommandCenter({ onClose }: TrafficCommandCenterPr
                    </div>
                 </div>
 
-              {showHeatmap && (
-                <div className="absolute inset-0 pointer-events-none">
-                  <div className="absolute top-[20%] left-[20%] w-64 h-64 bg-cyan-500/10 blur-[80px] rounded-full" />
-                  <div className="absolute bottom-[30%] right-[10%] w-80 h-80 bg-purple-500/10 blur-[100px] rounded-full" />
-                </div>
-              )}
+                {showHeatmap && (
+                  <div className="absolute inset-0 pointer-events-none">
+                    {/* Primary Dynamic Hotspot */}
+                    <motion.div 
+                      className={cn(
+                        "absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 rounded-full blur-[100px] transition-colors duration-1000",
+                        density === 'Critical' ? "bg-red-950 w-96 h-96 opacity-60" :
+                        density === 'High' ? "bg-red-600 w-80 h-80 opacity-40" :
+                        density === 'Medium' ? "bg-yellow-500 w-64 h-64 opacity-20" :
+                        "bg-green-500 w-48 h-48 opacity-10"
+                      )}
+                      animate={{ scale: [1, 1.1, 1] }}
+                      transition={{ duration: 4, repeat: Infinity }}
+                    />
+                    {/* Secondary Hotspots */}
+                    <div className="absolute top-[20%] left-[20%] w-64 h-64 bg-cyan-500/5 blur-[80px] rounded-full" />
+                    <div className="absolute bottom-[30%] right-[10%] w-80 h-80 bg-purple-500/5 blur-[100px] rounded-full" />
+                  </div>
+                )}
 
               {showRoutes && (
                 <svg className="absolute inset-0 w-full h-full pointer-events-none">
@@ -297,20 +310,24 @@ export default function TrafficCommandCenter({ onClose }: TrafficCommandCenterPr
 
             {/* Map Overlay Controls */}
             <div className="absolute bottom-10 left-10 flex gap-4">
-               <div className="glass p-4 rounded-[2rem] border-white/5 flex items-center gap-6">
-                  <div className="flex items-center gap-2">
-                    <div className="w-3 h-3 bg-green-500 rounded-full" />
-                    <span className="text-[10px] font-bold text-slate-400">Normal</span>
-                  </div>
-                  <div className="flex items-center gap-2">
-                    <div className="w-3 h-3 bg-orange-500 rounded-full" />
-                    <span className="text-[10px] font-bold text-slate-400">Moderate</span>
-                  </div>
-                  <div className="flex items-center gap-2">
-                    <div className="w-3 h-3 bg-red-500 rounded-full animate-pulse" />
-                    <span className="text-[10px] font-bold text-slate-400">Dense</span>
-                  </div>
-               </div>
+                <div className="glass p-4 rounded-[2rem] border-white/5 flex items-center gap-6">
+                   <div className="flex items-center gap-2">
+                     <div className="w-3 h-3 bg-green-500 rounded-full" />
+                     <span className="text-[10px] font-bold text-slate-400">Smooth</span>
+                   </div>
+                   <div className="flex items-center gap-2">
+                     <div className="w-3 h-3 bg-yellow-500 rounded-full" />
+                     <span className="text-[10px] font-bold text-slate-400">Moderate</span>
+                   </div>
+                   <div className="flex items-center gap-2">
+                     <div className="w-3 h-3 bg-red-500 rounded-full" />
+                     <span className="text-[10px] font-bold text-slate-400">Heavy</span>
+                   </div>
+                   <div className="flex items-center gap-2">
+                     <div className="w-3 h-3 bg-red-950 rounded-full animate-pulse shadow-[0_0_10px_rgba(69,10,10,1)]" />
+                     <span className="text-[10px] font-bold text-slate-400">Critical</span>
+                   </div>
+                </div>
             </div>
 
             <div className="absolute top-10 right-10 flex flex-col gap-4">
