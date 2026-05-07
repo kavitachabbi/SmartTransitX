@@ -12,7 +12,7 @@ export default function DashboardRedirect() {
     if (!isLoading) {
       if (!user) {
         router.push("/");
-      } else if (user.role === "admin") {
+      } else if (user.role === "authority") {
         router.push("/dashboard/admin");
       } else {
         router.push("/dashboard/user");

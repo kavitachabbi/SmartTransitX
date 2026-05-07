@@ -10,6 +10,10 @@
   --animate-floating: floating 3s ease-in-out infinite;
   --animate-shimmer: shimmer 2s infinite;
   --animate-pulse-slow: pulse 4s cubic-bezier(0.4, 0, 0.6, 1) infinite;
+  --animate-radar-pulse: radar-pulse 2s cubic-bezier(0, 0, 0.2, 1) infinite;
+  --animate-hazard-blink: hazard-blink 1s infinite;
+  --animate-hazard-pulse: hazard-pulse 2s infinite;
+  --animate-route-glow: route-glow 2s infinite;
   
   @keyframes floating {
     0%, 100% { transform: translateY(0); }
@@ -19,6 +23,40 @@
   @keyframes shimmer {
     100% { transform: translateX(100%); }
   }
+
+  @keyframes radar-pulse {
+    0% { transform: scale(1); opacity: 0.5; }
+    100% { transform: scale(3); opacity: 0; }
+  }
+
+  @keyframes hazard-blink {
+    0%, 100% { opacity: 1; filter: drop-shadow(0 0 10px #ef4444); }
+    50% { opacity: 0.4; filter: drop-shadow(0 0 2px #ef4444); }
+  }
+
+  @keyframes hazard-pulse {
+    0% { transform: scale(1); filter: drop-shadow(0 0 2px #ef4444); }
+    50% { transform: scale(1.2); filter: drop-shadow(0 0 15px #ef4444); }
+    100% { transform: scale(1); filter: drop-shadow(0 0 2px #ef4444); }
+  }
+
+  @keyframes route-glow {
+    0% { stroke-opacity: 0.4; stroke-width: 8; }
+    50% { stroke-opacity: 0.8; stroke-width: 12; }
+    100% { stroke-opacity: 0.4; stroke-width: 8; }
+  }
+}
+
+.animate-hazard-blink {
+  animation: hazard-blink 1s infinite;
+}
+
+.route-glow-red {
+  filter: drop-shadow(0 0 10px rgba(239, 68, 68, 0.6));
+}
+
+.route-glow-green {
+  filter: drop-shadow(0 0 10px rgba(34, 211, 238, 0.6));
 }
 
 :root {

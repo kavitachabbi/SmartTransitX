@@ -16,25 +16,83 @@ import { cn } from "@/lib/utils";
 import { Skeleton } from "@/components/ui/Skeleton";
 import { useToast } from "@/components/ui/Toast";
 
-const hazards = [
-  { id: 1, type: "severe pothole", lat: "40.7128° N", long: "74.0060° W", severity: "high", density: 85 },
-  { id: 2, type: "minor crack", lat: "40.7580° N", long: "73.9855° W", severity: "medium", density: 45 },
-  { id: 3, type: "surface wear", lat: "40.7829° N", long: "73.9654° W", severity: "low", density: 20 },
-];
+import { getActiveAlerts, getAllPotholeReports } from "@/lib/api";
+import { PotholeReport, Alert } from "@/types/database";
+import { useRealtime } from "@/context/RealtimeContext";
+import GoogleMap from "@/components/GoogleMap/GoogleMap";
+import { insforge } from "@/lib/insforge";
 
 export default function LiveMap() {
-  const [activeHazard, setActiveHazard] = useState<typeof hazards[0] | null>(null);
+  const [hazards, setHazards] = useState<any[]>([]);
+  const [activeHazard, setActiveHazard] = useState<any | null>(null);
   const [isLoading, setIsLoading] = useState(true);
+  const { isConnected, subscribeToChannel } = useRealtime();
   const { showToast } = useToast();
 
   useEffect(() => {
-    const timer = setTimeout(() => setIsLoading(false), 2000);
-    return () => clearTimeout(timer);
-  }, []);
+    async function loadHazards() {
+      try {
+        const [alertsData, potholesData] = await Promise.all([
+          getActiveAlerts(),
+          getAllPotholeReports()
+        ]);
+        
+        const combinedHazards = [
+          ...alertsData.map(a => ({ ...a, type: 'alert' })),
+          ...potholesData.map(p => ({ ...p, type: 'pothole' }))
+        ];
+        
+        setHazards(combinedHazards);
+      } catch (error) {
+        console.error("Failed to load hazards:", error);
+      } finally {
+        setIsLoading(false);
+      }
+    }
+    loadHazards();
 
-  const handleMarkerClick = (hazard: typeof hazards[0]) => {
+    if (isConnected) {
+      subscribeToChannel('alerts');
+      subscribeToChannel('potholes');
+      
+      const handleAlert = (payload: any) => {
+        setHazards(prev => [{ ...payload, type: 'alert' }, ...prev]);
+        showToast("Grid Alert: " + payload.title, "warning");
+      };
+
+      const handlePothole = (payload: any) => {
+        if (payload.operation === 'INSERT') {
+          setHazards(prev => [{ ...payload, type: 'pothole' }, ...prev]);
+          showToast("AI Detection: New Pothole Logged", "warning");
+        } else {
+          setHazards(prev => prev.map(h => h.id === payload.id ? { ...h, ...payload } : h));
+        }
+      };
+      
+      insforge.realtime.on('emergency_alert', handleAlert);
+      insforge.realtime.on('pothole_created', handlePothole);
+      insforge.realtime.on('pothole_updated', handlePothole);
+
+      return () => {
+        insforge.realtime.off('emergency_alert', handleAlert);
+        insforge.realtime.off('pothole_created', handlePothole);
+        insforge.realtime.off('pothole_updated', handlePothole);
+      };
+    }
+  }, [isConnected, subscribeToChannel, showToast]);
+
+  const mapMarkers = hazards.map(h => ({
+    id: h.id,
+    position: { lat: Number(h.latitude), lng: Number(h.longitude) },
+    title: h.title || (h.type === 'pothole' ? 'Pothole Detected' : 'Infrastructure Alert'),
+    description: h.description || h.location_name,
+    type: h.type
+  }));
+
+  const handleMarkerClick = (marker: any) => {
+    const hazard = hazards.find(h => h.id === marker.id);
     setActiveHazard(hazard);
-    if (hazard.severity === "high") {
+    if (hazard?.severity === "high") {
       showToast("Critical hazard warning on this route!", "warning");
     }
   };
@@ -88,69 +146,18 @@ export default function LiveMap() {
                   </div>
                 </div>
               ) : (
+                <GoogleMap 
+                  markers={mapMarkers}
+                  onMarkerClick={handleMarkerClick}
+                  zoom={13}
+                  className="w-full h-full"
+                />
+              )}
+
+              {/* Overlay Insight Badges */}
+              {!isLoading && (
                 <>
-                  {/* Grid Pattern */}
-                  <div className="absolute inset-0 opacity-10" style={{ backgroundImage: 'radial-gradient(circle, #334155 1px, transparent 1px)', backgroundSize: '40px 40px' }} />
-                  
-                  {/* Map Illustration */}
-                  <svg className="absolute inset-0 w-full h-full opacity-30" viewBox="0 0 800 450">
-                    <path d="M0,150 L800,150 M0,300 L800,300 M200,0 L200,450 M400,0 L400,450 M600,0 L600,450" stroke="#3b82f6" strokeWidth="1" fill="none" />
-                    
-                    {/* Unsafe Route Path */}
-                    <motion.path 
-                      d="M100,100 L300,100 L300,250" 
-                      stroke="#ef4444" 
-                      strokeWidth="4" 
-                      fill="none" 
-                      strokeDasharray="8 8"
-                      animate={{ strokeDashoffset: [0, -32] }}
-                      transition={{ duration: 2, repeat: Infinity, ease: "linear" }}
-                    />
-                    
-                    {/* Safe Reroute Path */}
-                    <motion.path 
-                      d="M100,100 L100,250 L300,250" 
-                      stroke="#10b981" 
-                      strokeWidth="4" 
-                      fill="none"
-                      initial={{ pathLength: 0 }}
-                      animate={{ pathLength: 1 }}
-                      transition={{ duration: 2, repeat: Infinity }}
-                    />
-                  </svg>
-
-                  {/* Hazard Markers */}
-                  {hazards.map((h, i) => (
-                    <motion.button
-                      key={h.id}
-                      initial={{ scale: 0 }}
-                      animate={{ scale: 1 }}
-                      transition={{ delay: 0.5 + i * 0.2 }}
-                      onClick={() => handleMarkerClick(h)}
-                      className="absolute group/marker"
-                      style={{ 
-                        left: `${20 + i * 25}%`, 
-                        top: `${30 + i * 15}%` 
-                      }}
-                    >
-                      <div className={cn(
-                        "p-3 rounded-2xl border-4 border-black shadow-2xl transition-all group-hover/marker:scale-125",
-                        h.severity === 'high' ? 'bg-red-500 shadow-red-500/40' : 
-                        h.severity === 'medium' ? 'bg-orange-500 shadow-orange-500/40' : 'bg-cyan-500 shadow-cyan-500/40'
-                      )}>
-                        <AlertTriangle size={18} className="text-white" />
-                      </div>
-                      
-                      {/* Pulse effect */}
-                      <div className={cn(
-                        "absolute inset-0 rounded-2xl animate-ping opacity-50",
-                        h.severity === 'high' ? 'bg-red-500' : 'bg-orange-500'
-                      )} />
-                    </motion.button>
-                  ))}
-
-                  {/* Route Label */}
-                  <div className="absolute top-12 left-12 glass p-6 rounded-[2rem] border-white/10 flex items-center gap-6 shadow-2xl backdrop-blur-3xl">
+                  <div className="absolute top-12 left-12 glass p-6 rounded-[2rem] border-white/10 flex items-center gap-6 shadow-2xl backdrop-blur-3xl pointer-events-none z-20">
                     <div className="w-14 h-14 bg-red-500/20 rounded-2xl flex items-center justify-center">
                       <TrafficCone size={28} className="text-red-400" />
                     </div>
@@ -160,8 +167,7 @@ export default function LiveMap() {
                     </div>
                   </div>
 
-                  {/* Safe Path Suggestion */}
-                  <div className="absolute bottom-12 right-12 glass p-6 rounded-[2rem] border-white/10 flex items-center gap-6 shadow-2xl backdrop-blur-3xl animate-bounce">
+                  <div className="absolute bottom-12 right-24 glass p-6 rounded-[2rem] border-white/10 flex items-center gap-6 shadow-2xl backdrop-blur-3xl animate-bounce pointer-events-none z-20">
                     <div className="w-14 h-14 bg-green-500/20 rounded-2xl flex items-center justify-center">
                       <Route size={28} className="text-green-400" />
                     </div>
@@ -193,26 +199,26 @@ export default function LiveMap() {
                       className="space-y-8"
                     >
                       <div className="p-8 bg-white/5 rounded-[2.5rem] border border-white/10">
-                        <div className={cn(
+                          <div className={cn(
                           "w-12 h-12 rounded-2xl flex items-center justify-center mb-6",
-                          activeHazard.severity === 'high' ? 'bg-red-500/20 text-red-400' : 'bg-cyan-500/20 text-cyan-400'
+                          activeHazard.priority === 'high' || activeHazard.severity === 'high' ? 'bg-red-500/20 text-red-400' : 'bg-cyan-500/20 text-cyan-400'
                         )}>
-                          <AlertTriangle size={24} />
+                          {activeHazard.type === 'pothole' ? <MapPin size={24} /> : <AlertTriangle size={24} />}
                         </div>
                         <p className="text-slate-400 font-black text-xs uppercase tracking-widest mb-2">Category</p>
-                        <h4 className="text-2xl font-bold capitalize mb-6">{activeHazard.type}</h4>
+                        <h4 className="text-2xl font-bold capitalize mb-6">{activeHazard.title || activeHazard.type}</h4>
                         
                         <div className="space-y-4">
                           <div className="flex justify-between items-center text-sm">
-                            <span className="text-slate-500 font-bold">Coordinates</span>
-                            <span className="font-mono text-xs">{activeHazard.lat}</span>
+                            <span className="text-slate-500 font-bold">Location</span>
+                            <span className="font-bold text-xs">{activeHazard.location_name || activeHazard.area || 'Unknown'}</span>
                           </div>
                           <div className="flex justify-between items-center text-sm">
                             <span className="text-slate-500 font-bold">Severity</span>
                             <span className={cn(
                               "font-black uppercase tracking-tighter",
-                              activeHazard.severity === 'high' ? 'text-red-400' : 'text-cyan-400'
-                            )}>{activeHazard.severity}</span>
+                              activeHazard.priority === 'high' || activeHazard.severity === 'high' ? 'text-red-400' : 'text-cyan-400'
+                            )}>{activeHazard.priority || activeHazard.severity}</span>
                           </div>
                         </div>
                       </div>

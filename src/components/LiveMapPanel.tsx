@@ -1,6 +1,7 @@
 "use client";
 import dynamic from 'next/dynamic';
 import { useState, useEffect } from "react";
+import { getAllAlerts, getAllComplaints } from "@/lib/api";
 import { motion } from "framer-motion";
 import { 
   MapPin, 
@@ -31,13 +32,43 @@ const MOCK_MARKERS = [
 
 export default function LiveMapPanel() {
   const [L, setL] = useState<any>(null);
-  const [activeMarkers, setActiveMarkers] = useState(MOCK_MARKERS);
+  const [activeMarkers, setActiveMarkers] = useState<any[]>([]);
   const [filter, setFilter] = useState("all");
 
   useEffect(() => {
     import('leaflet').then(mod => {
       setL(mod);
     });
+
+    async function loadMarkers() {
+      try {
+        const [alerts, complaints] = await Promise.all([
+          getAllAlerts(),
+          getAllComplaints()
+        ]);
+        
+        const mappedAlerts = (alerts || []).map((a: any) => ({
+          id: a.id,
+          type: a.type,
+          pos: [a.lat, a.lng],
+          severity: a.severity,
+          desc: a.description
+        }));
+
+        const mappedComplaints = (complaints || []).filter((c: any) => c.lat && c.lng).map((c: any) => ({
+          id: c.id,
+          type: "pothole",
+          pos: [c.lat, c.lng],
+          severity: c.priority,
+          desc: c.description
+        }));
+
+        setActiveMarkers([...mappedAlerts, ...mappedComplaints]);
+      } catch (err) {
+        console.error("Failed to load map markers", err);
+      }
+    }
+    loadMarkers();
   }, []);
 
   if (!L) return (

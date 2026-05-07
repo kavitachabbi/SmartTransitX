@@ -3,21 +3,25 @@ import { useState, useEffect } from "react";
 import { motion, AnimatePresence } from "framer-motion";
 import { Mail, Lock, User, ShieldCheck, ArrowRight, Globe, Zap } from "lucide-react";
 import Link from "next/link";
-import { useToast, ToastContainer } from "@/components/ui/Toast";
+import { useToast } from "@/components/ui/Toast";
 import { cn } from "@/lib/utils";
 import { useAuth } from "@/context/AuthContext";
 import { useRouter } from "next/navigation";
 
+import { OTPInput } from "@/components/OTPInput";
+
 export default function AuthPage() {
   const [isLogin, setIsLogin] = useState(true);
-  const [role, setRole] = useState<"citizen" | "admin">("citizen");
+  const [isVerifying, setIsVerifying] = useState(false);
+  const [otp, setOtp] = useState("");
+  const [role, setRole] = useState<"citizen" | "authority">("citizen");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [name, setName] = useState("");
   const [isAuthenticating, setIsAuthenticating] = useState(false);
   
-  const { toasts, showToast, removeToast } = useToast();
-  const { login, user, isLoading } = useAuth();
+  const { showToast } = useToast();
+  const { login, signup, verifyEmail, resendVerification, user, isLoading } = useAuth();
   const router = useRouter();
 
   useEffect(() => {
@@ -30,22 +34,58 @@ export default function AuthPage() {
     e.preventDefault();
     setIsAuthenticating(true);
     
-    showToast(`${isLogin ? 'Signing in' : 'Creating account'} as ${role}...`, "info");
-    
-    // Simulate API call
-    await new Promise(resolve => setTimeout(resolve, 1500));
+    showToast(`${isLogin ? 'Signing in' : 'Creating account'}...`, "info");
     
     if (email && password) {
-      login(email, role, name || email.split('@')[0]);
-      showToast(`Welcome back to SmartTransitX!`, "success");
-      
-      const targetPath = role === "admin" ? "/dashboard/admin" : "/dashboard/user";
-      router.push(targetPath);
+      try {
+        if (isLogin) {
+          const userObj = await login(email, password);
+          showToast(`Welcome back, ${userObj.name}!`, "success");
+          router.push(userObj.role === "authority" ? "/dashboard/admin" : "/dashboard/user");
+        } else {
+          const { user: userObj, requireEmailVerification } = await signup(email, password, role, name || email.split('@')[0]);
+          if (requireEmailVerification) {
+            showToast("Verification code sent! Please check your inbox.", "info");
+            setIsVerifying(true);
+          } else if (userObj) {
+            showToast(`Welcome to SmartTransitX!`, "success");
+            router.push(role === "authority" ? "/dashboard/admin" : "/dashboard/user");
+          }
+        }
+      } catch (error: any) {
+        showToast(error.message || "Authentication failed", "error");
+      }
     } else {
       showToast("Please fill in all fields", "error");
     }
     
     setIsAuthenticating(false);
+  };
+
+  const handleVerify = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!otp) {
+      showToast("Please enter the verification code", "error");
+      return;
+    }
+    setIsAuthenticating(true);
+    try {
+      const userObj = await verifyEmail(email, otp);
+      showToast(`Verification successful! Welcome to SmartTransitX!`, "success");
+      router.push(userObj.role === "authority" ? "/dashboard/admin" : "/dashboard/user");
+    } catch (error: any) {
+      showToast(error.message || "Verification failed. Check your code.", "error");
+    }
+    setIsAuthenticating(false);
+  };
+
+  const handleResend = async () => {
+    try {
+      await resendVerification(email);
+      showToast("Verification code resent successfully.", "success");
+    } catch (error: any) {
+      showToast(error.message || "Failed to resend code.", "error");
+    }
   };
 
   if (isLoading) {
@@ -58,7 +98,7 @@ export default function AuthPage() {
 
   return (
     <main className="min-h-screen bg-[#020617] text-white flex items-center justify-center p-6 relative overflow-hidden">
-      <ToastContainer toasts={toasts} removeToast={removeToast} />
+
       
       {/* Background elements */}
       <div className="absolute inset-0 z-0">
@@ -124,122 +164,173 @@ export default function AuthPage() {
           </div>
 
           <div className="text-center mb-12">
-            <h2 className="text-4xl font-black mb-3 italic tracking-tight">{isLogin ? "Welcome Back" : "Create Account"}</h2>
-            <p className="text-slate-400 font-medium">Access the Smart City Intelligence Network</p>
+            <h2 className="text-4xl font-black mb-3 italic tracking-tight">{isVerifying ? "Verify Email" : (isLogin ? "Welcome Back" : "Create Account")}</h2>
+            <p className="text-slate-400 font-medium">{isVerifying ? "Enter the verification code sent to your email" : "Access the Smart City Intelligence Network"}</p>
           </div>
 
-          {/* Role Selection */}
-          <div className="flex p-1.5 bg-white/5 rounded-2xl mb-10 border border-white/5">
-            <button 
-              type="button"
-              onClick={() => setRole("citizen")}
-              className={cn(
-                "flex-1 py-3.5 rounded-xl text-xs font-black uppercase tracking-[0.2em] transition-all",
-                role === "citizen" ? "bg-white/10 text-white shadow-xl" : "text-slate-500 hover:text-slate-300"
-              )}
-            >
-              Citizen
-            </button>
-            <button 
-              type="button"
-              onClick={() => setRole("admin")}
-              className={cn(
-                "flex-1 py-3.5 rounded-xl text-xs font-black uppercase tracking-[0.2em] transition-all",
-                role === "admin" ? "bg-white/10 text-white shadow-xl" : "text-slate-500 hover:text-slate-300"
-              )}
-            >
-              Authority
-            </button>
-          </div>
+          {isVerifying ? (
+            <form className="space-y-8" onSubmit={handleVerify}>
+              <div className="py-2">
+                <OTPInput 
+                  length={6} 
+                  onComplete={(code) => setOtp(code)}
+                  disabled={isAuthenticating}
+                />
+              </div>
 
-          <form className="space-y-6" onSubmit={handleAuth}>
-            <AnimatePresence mode="wait">
-              {!isLogin && (
-                <motion.div 
-                  initial={{ opacity: 0, height: 0 }}
-                  animate={{ opacity: 1, height: 'auto' }}
-                  exit={{ opacity: 0, height: 0 }}
-                  className="relative group overflow-hidden"
+              <button 
+                type="submit"
+                disabled={isAuthenticating}
+                className="w-full ripple neon-gradient py-5 rounded-[1.5rem] font-black text-black text-lg flex items-center justify-center gap-3 hover:scale-[1.02] active:scale-[0.98] transition-all shadow-[0_0_30px_rgba(34,211,238,0.3)] mt-10 disabled:opacity-50 disabled:cursor-not-allowed"
+              >
+                {isAuthenticating ? (
+                  <div className="w-6 h-6 border-2 border-black border-t-transparent rounded-full animate-spin" />
+                ) : (
+                  <>
+                    VERIFY ACCOUNT
+                    <ArrowRight className="w-6 h-6" />
+                  </>
+                )}
+              </button>
+              
+              <div className="mt-8 text-center">
+                <p className="text-slate-500 font-bold text-sm">
+                  Didn't receive the code?{" "}
+                  <button 
+                    type="button"
+                    onClick={handleResend}
+                    className="text-cyan-400 hover:underline ml-1 font-black"
+                  >
+                    Resend Code
+                  </button>
+                </p>
+                <p className="mt-4">
+                  <button 
+                    type="button"
+                    onClick={() => setIsVerifying(false)}
+                    className="text-slate-500 hover:text-slate-300 text-xs font-semibold"
+                  >
+                    Back to login
+                  </button>
+                </p>
+              </div>
+            </form>
+          ) : (
+            <>
+              {/* Role Selection */}
+              <div className="flex p-1.5 bg-white/5 rounded-2xl mb-10 border border-white/5">
+                <button 
+                  type="button"
+                  onClick={() => setRole("citizen")}
+                  className={cn(
+                    "flex-1 py-3.5 rounded-xl text-xs font-black uppercase tracking-[0.2em] transition-all",
+                    role === "citizen" ? "bg-white/10 text-white shadow-xl" : "text-slate-500 hover:text-slate-300"
+                  )}
                 >
-                  <User className="absolute left-5 top-1/2 -translate-y-1/2 w-5 h-5 text-slate-500 group-focus-within:text-cyan-400 transition-colors" />
+                  Citizen
+                </button>
+                <button 
+                  type="button"
+                  onClick={() => setRole("authority")}
+                  className={cn(
+                    "flex-1 py-3.5 rounded-xl text-xs font-black uppercase tracking-[0.2em] transition-all",
+                    role === "authority" ? "bg-white/10 text-white shadow-xl" : "text-slate-500 hover:text-slate-300"
+                  )}
+                >
+                  Authority
+                </button>
+              </div>
+
+              <form className="space-y-6" onSubmit={handleAuth}>
+                <AnimatePresence mode="wait">
+                  {!isLogin && (
+                    <motion.div 
+                      initial={{ opacity: 0, height: 0 }}
+                      animate={{ opacity: 1, height: 'auto' }}
+                      exit={{ opacity: 0, height: 0 }}
+                      className="relative group overflow-hidden"
+                    >
+                      <User className="absolute left-5 top-1/2 -translate-y-1/2 w-5 h-5 text-slate-500 group-focus-within:text-cyan-400 transition-colors" />
+                      <input 
+                        type="text" 
+                        placeholder="Full Name" 
+                        value={name}
+                        onChange={(e) => setName(e.target.value)}
+                        required={!isLogin}
+                        className="w-full bg-white/5 border border-white/10 rounded-[1.5rem] py-5 pl-14 pr-6 focus:border-cyan-500/50 focus:outline-none focus:ring-4 focus:ring-cyan-500/10 transition-all font-medium"
+                      />
+                    </motion.div>
+                  )}
+                </AnimatePresence>
+                
+                <div className="relative group">
+                  <Mail className="absolute left-5 top-1/2 -translate-y-1/2 w-5 h-5 text-slate-500 group-focus-within:text-cyan-400 transition-colors" />
                   <input 
-                    type="text" 
-                    placeholder="Full Name" 
-                    value={name}
-                    onChange={(e) => setName(e.target.value)}
-                    required={!isLogin}
+                    type="email" 
+                    placeholder="Email Address" 
+                    value={email}
+                    onChange={(e) => setEmail(e.target.value)}
+                    required
                     className="w-full bg-white/5 border border-white/10 rounded-[1.5rem] py-5 pl-14 pr-6 focus:border-cyan-500/50 focus:outline-none focus:ring-4 focus:ring-cyan-500/10 transition-all font-medium"
                   />
-                </motion.div>
-              )}
-            </AnimatePresence>
-            
-            <div className="relative group">
-              <Mail className="absolute left-5 top-1/2 -translate-y-1/2 w-5 h-5 text-slate-500 group-focus-within:text-cyan-400 transition-colors" />
-              <input 
-                type="email" 
-                placeholder="Email Address" 
-                value={email}
-                onChange={(e) => setEmail(e.target.value)}
-                required
-                className="w-full bg-white/5 border border-white/10 rounded-[1.5rem] py-5 pl-14 pr-6 focus:border-cyan-500/50 focus:outline-none focus:ring-4 focus:ring-cyan-500/10 transition-all font-medium"
-              />
-            </div>
+                </div>
 
-            <div className="relative group">
-              <Lock className="absolute left-5 top-1/2 -translate-y-1/2 w-5 h-5 text-slate-500 group-focus-within:text-cyan-400 transition-colors" />
-              <input 
-                type="password" 
-                placeholder="Password" 
-                value={password}
-                onChange={(e) => setPassword(e.target.value)}
-                required
-                className="w-full bg-white/5 border border-white/10 rounded-[1.5rem] py-5 pl-14 pr-6 focus:border-cyan-500/50 focus:outline-none focus:ring-4 focus:ring-cyan-500/10 transition-all font-medium"
-              />
-            </div>
+                <div className="relative group">
+                  <Lock className="absolute left-5 top-1/2 -translate-y-1/2 w-5 h-5 text-slate-500 group-focus-within:text-cyan-400 transition-colors" />
+                  <input 
+                    type="password" 
+                    placeholder="Password" 
+                    value={password}
+                    onChange={(e) => setPassword(e.target.value)}
+                    required
+                    className="w-full bg-white/5 border border-white/10 rounded-[1.5rem] py-5 pl-14 pr-6 focus:border-cyan-500/50 focus:outline-none focus:ring-4 focus:ring-cyan-500/10 transition-all font-medium"
+                  />
+                </div>
 
-            <button 
-              disabled={isAuthenticating}
-              className="w-full ripple neon-gradient py-5 rounded-[1.5rem] font-black text-black text-lg flex items-center justify-center gap-3 hover:scale-[1.02] active:scale-[0.98] transition-all shadow-[0_0_30px_rgba(34,211,238,0.3)] mt-10 disabled:opacity-50 disabled:cursor-not-allowed"
-            >
-              {isAuthenticating ? (
-                <div className="w-6 h-6 border-2 border-black border-t-transparent rounded-full animate-spin" />
-              ) : (
-                <>
-                  {isLogin ? "SIGN IN" : "ESTABLISH ACCOUNT"}
-                  <ArrowRight className="w-6 h-6" />
-                </>
-              )}
-            </button>
-          </form>
+                <button 
+                  disabled={isAuthenticating}
+                  className="w-full ripple neon-gradient py-5 rounded-[1.5rem] font-black text-black text-lg flex items-center justify-center gap-3 hover:scale-[1.02] active:scale-[0.98] transition-all shadow-[0_0_30px_rgba(34,211,238,0.3)] mt-10 disabled:opacity-50 disabled:cursor-not-allowed"
+                >
+                  {isAuthenticating ? (
+                    <div className="w-6 h-6 border-2 border-black border-t-transparent rounded-full animate-spin" />
+                  ) : (
+                    <>
+                      {isLogin ? "SIGN IN" : "ESTABLISH ACCOUNT"}
+                      <ArrowRight className="w-6 h-6" />
+                    </>
+                  )}
+                </button>
+              </form>
 
-          <div className="mt-12 flex items-center gap-6 text-slate-500">
-            <div className="h-px flex-1 bg-white/10" />
-            <span className="text-[10px] uppercase font-black tracking-[0.4em] whitespace-nowrap">External Auth</span>
-            <div className="h-px flex-1 bg-white/10" />
-          </div>
+              <div className="mt-12 flex items-center gap-6 text-slate-500">
+                <div className="h-px flex-1 bg-white/10" />
+                <span className="text-[10px] uppercase font-black tracking-[0.4em] whitespace-nowrap">External Auth</span>
+                <div className="h-px flex-1 bg-white/10" />
+              </div>
 
-          <div className="mt-10 grid grid-cols-2 gap-6">
-            <button className="glass py-4 rounded-2xl border-white/10 hover:bg-white/10 transition-all flex items-center justify-center gap-3 font-bold text-sm active:scale-95">
-              <Globe className="w-5 h-5" /> GitHub
-            </button>
-            <button className="glass py-4 rounded-2xl border-white/10 hover:bg-white/10 transition-all flex items-center justify-center gap-3 font-bold text-sm active:scale-95">
-              <svg className="w-5 h-5" viewBox="0 0 24 24">
-                <path fill="currentColor" d="M12.48 10.92v3.28h7.84c-.24 1.84-1.6 3.94-4.84 3.94-2.8 0-5.08-2.32-5.08-5.2s2.28-5.2 5.08-5.2c1.6 0 2.68.68 3.28 1.28l2.6-2.6C19.76 4.8 17.36 4 15 4c-4.44 0-8 3.56-8 8s3.56 8 8 8c4.6 0 7.68-3.24 7.68-7.84 0-.52-.08-1.08-.16-1.52h-7.04z"/>
-              </svg>
-              Google
-            </button>
-          </div>
+              <div className="mt-10 grid grid-cols-2 gap-6">
+                <button className="glass py-4 rounded-2xl border-white/10 hover:bg-white/10 transition-all flex items-center justify-center gap-3 font-bold text-sm active:scale-95">
+                  <Globe className="w-5 h-5" /> GitHub
+                </button>
+                <button className="glass py-4 rounded-2xl border-white/10 hover:bg-white/10 transition-all flex items-center justify-center gap-3 font-bold text-sm active:scale-95">
+                  <svg className="w-5 h-5" viewBox="0 0 24 24">
+                    <path fill="currentColor" d="M12.48 10.92v3.28h7.84c-.24 1.84-1.6 3.94-4.84 3.94-2.8 0-5.08-2.32-5.08-5.2s2.28-5.2 5.08-5.2c1.6 0 2.68.68 3.28 1.28l2.6-2.6C19.76 4.8 17.36 4 15 4c-4.44 0-8 3.56-8 8s3.56 8 8 8c4.6 0 7.68-3.24 7.68-7.84 0-.52-.08-1.08-.16-1.52h-7.04z"/>
+                  </svg>
+                  Google
+                </button>
+              </div>
 
-          <p className="mt-12 text-center text-slate-500 font-bold text-sm">
-            {isLogin ? "New to the grid?" : "Already verified?"}{" "}
-            <button 
-              onClick={() => setIsLogin(!isLogin)}
-              className="text-cyan-400 hover:underline ml-1 font-black"
-            >
-              {isLogin ? "Join now" : "Sign in"}
-            </button>
-          </p>
+              <p className="mt-12 text-center text-slate-500 font-bold text-sm">
+                {isLogin ? "New to the grid?" : "Already verified?"}{" "}
+                <button 
+                  onClick={() => setIsLogin(!isLogin)}
+                  className="text-cyan-400 hover:underline ml-1 font-black"
+                >
+                  {isLogin ? "Join now" : "Sign in"}
+                </button>
+              </p>
+            </>
+          )}
         </motion.div>
       </div>
     </main>

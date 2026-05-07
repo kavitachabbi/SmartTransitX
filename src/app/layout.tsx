@@ -1,6 +1,8 @@
 import type { Metadata } from "next";
 import { Inter } from "next/font/google";
 import "./globals.css";
+import "leaflet/dist/leaflet.css";
+
 
 const inter = Inter({ subsets: ["latin"] });
 
@@ -11,6 +13,9 @@ export const metadata: Metadata = {
 };
 
 import { AuthProvider } from "@/context/AuthContext";
+import { RealtimeProvider } from "@/context/RealtimeContext";
+import { LocationProvider } from "@/context/LocationContext";
+import { ToastProvider } from "@/components/ui/Toast";
 import NavigationControls from "@/components/NavigationControls";
 
 export default function RootLayout({
@@ -22,10 +27,17 @@ export default function RootLayout({
     <html lang="en" className="scroll-smooth">
       <body className={`${inter.className} antialiased relative`} suppressHydrationWarning>
         <AuthProvider>
-          <NavigationControls />
-          {children}
+          <LocationProvider>
+            <ToastProvider>
+              <RealtimeProvider>
+                <NavigationControls />
+                {children}
+              </RealtimeProvider>
+            </ToastProvider>
+          </LocationProvider>
         </AuthProvider>
       </body>
     </html>
   );
 }
+

@@ -16,12 +16,14 @@ import {
   ArrowRight
 } from "lucide-react";
 import { Skeleton } from "@/components/ui/Skeleton";
-import { useToast, ToastContainer } from "@/components/ui/Toast";
+import { useToast } from "@/components/ui/Toast";
 import { useAuth } from "@/context/AuthContext";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
 import { cn } from "@/lib/utils";
 import LiveMap from "@/components/LiveMap";
+import { getPotholeReportsByUser, getActiveAlerts, getDashboardStats } from "@/lib/api";
+import { PotholeReport, Alert } from "@/types/database";
 
 const userReports = [
   { id: "#RT-2091", type: "Pothole", location: "5th Avenue, NYC", status: "In Progress", time: "10m ago", priority: "High" },
@@ -35,12 +37,19 @@ const notifications = [
   { id: 3, title: "Community Goal", message: "You've earned 50 impact points today!", time: "1d ago", type: "info" },
 ];
 
+import { useRealtime } from "@/context/RealtimeContext";
+import { insforge } from "@/lib/insforge";
+
 export default function UserDashboard() {
   const { user, isLoading } = useAuth();
   const router = useRouter();
+  const { isConnected, subscribeToChannel } = useRealtime();
+  const [reports, setReports] = useState<PotholeReport[]>([]);
+  const [alerts, setAlerts] = useState<Alert[]>([]);
+  const [stats, setStats] = useState({ totalReports: 0, resolved: 0, impact: 0 });
   const [isDataLoading, setIsDataLoading] = useState(true);
   const [showAllReports, setShowAllReports] = useState(false);
-  const { toasts, showToast, removeToast } = useToast();
+  const { showToast } = useToast();
 
   useEffect(() => {
     if (!isLoading && (!user || user.role !== "citizen")) {
@@ -48,18 +57,76 @@ export default function UserDashboard() {
     }
   }, [user, isLoading, router]);
 
-  useEffect(() => {
-    const timer = setTimeout(() => {
+  const fetchData = async () => {
+    if (!user?.id) return;
+    
+    try {
+      const [userReports, activeAlerts, dashboardStats] = await Promise.all([
+        getPotholeReportsByUser(user.id),
+        getActiveAlerts(),
+        getDashboardStats()
+      ]);
+      
+      setReports(userReports);
+      setAlerts(activeAlerts);
+      setStats({
+        totalReports: dashboardStats.totalPotholes,
+        resolved: dashboardStats.resolvedPotholes,
+        impact: (dashboardStats.totalPotholes * 50) + (dashboardStats.resolvedPotholes * 100)
+      });
+    } catch (err) {
+      console.error("Error fetching dashboard data:", err);
+      showToast("Error syncing with grid telemetry", "error");
+    } finally {
       setIsDataLoading(false);
-    }, 1200);
-    return () => clearTimeout(timer);
-  }, []);
+    }
+  };
+
+  useEffect(() => {
+    if (!isLoading && user) {
+      fetchData();
+    }
+  }, [user, isLoading, showToast]);
+
+  // Real-time Dashboard Synchronization
+  useEffect(() => {
+    if (isConnected && user) {
+      subscribeToChannel('potholes');
+      subscribeToChannel('alerts');
+
+      const handlePotholeUpdate = (payload: any) => {
+        // Update user's own reports if they were updated
+        if (payload.user_id === user.id || reports.some(r => r.id === payload.id)) {
+          setReports(prev => prev.map(p => p.id === payload.id ? { ...p, ...payload } : p));
+          
+          // If a report was resolved, update stats
+          if (payload.status === 'resolved') {
+            setStats(prev => ({ ...prev, resolved: prev.resolved + 1, impact: prev.impact + 100 }));
+            showToast(`Report ${payload.id.slice(0,8)} has been resolved!`, "success");
+          }
+        }
+      };
+
+      const handleEmergencyAlert = (payload: any) => {
+        setAlerts(prev => [payload as Alert, ...prev]);
+        showToast(payload.title, "info");
+      };
+
+      insforge.realtime.on('pothole_updated', handlePotholeUpdate);
+      insforge.realtime.on('emergency_alert', handleEmergencyAlert);
+
+      return () => {
+        insforge.realtime.off('pothole_updated', handlePotholeUpdate);
+        insforge.realtime.off('emergency_alert', handleEmergencyAlert);
+      };
+    }
+  }, [isConnected, user, reports, subscribeToChannel, showToast]);
 
   if (isLoading || !user) return null;
 
   return (
     <div className="min-h-screen bg-[#020617] text-white">
-      <ToastContainer toasts={toasts} removeToast={removeToast} />
+
       <Sidebar />
       
       <main className="lg:ml-64 transition-all duration-300">
@@ -85,9 +152,9 @@ export default function UserDashboard() {
           {/* Stats Grid */}
           <div className="grid grid-cols-1 md:grid-cols-3 gap-8">
             {[
-              { label: "Reports Filed", value: 12, icon: <AlertTriangle />, color: "cyan", change: "+2 this week" },
-              { label: "Resolved", value: 8, icon: <CheckCircle2 />, color: "green", change: "67% Success rate" },
-              { label: "Impact Score", value: "850", icon: <TrendingUp />, color: "purple", change: "Top 15% of city" },
+              { label: "Reports Filed", value: stats.totalReports, icon: <AlertTriangle />, color: "cyan", change: `+${reports.filter(r => new Date(r.created_at || '').getTime() > Date.now() - 7*24*60*60*1000).length} this week` },
+              { label: "Resolved", value: stats.resolved, icon: <CheckCircle2 />, color: "green", change: `${stats.totalReports > 0 ? Math.round((stats.resolved / stats.totalReports) * 100) : 0}% Success rate` },
+              { label: "Impact Score", value: stats.impact, icon: <TrendingUp />, color: "purple", change: "Top 15% of city" },
             ].map((stat, i) => (
               <motion.div 
                 key={i} 
@@ -148,32 +215,31 @@ export default function UserDashboard() {
                 <div className="space-y-4">
                   {isDataLoading ? (
                     [...Array(3)].map((_, i) => <Skeleton key={i} className="h-24 rounded-3xl" />)
+                  ) : reports.length === 0 ? (
+                    <div className="text-center py-12 text-slate-500 font-bold italic">No reports logged in the grid yet.</div>
                   ) : (
-                    userReports.map((report) => (
+                    reports.slice(0, showAllReports ? undefined : 3).map((report) => (
                       <div key={report.id} className="group flex items-center justify-between p-6 bg-white/5 rounded-3xl border border-white/5 hover:border-white/10 transition-all">
                         <div className="flex items-center gap-6">
                           <div className={cn(
                             "w-14 h-14 rounded-2xl flex items-center justify-center border transition-transform group-hover:scale-110",
-                            report.priority === 'High' ? 'bg-red-500/10 border-red-500/20 text-red-400' : 'bg-cyan-500/10 border-cyan-500/20 text-cyan-400'
+                            report.severity === 'high' ? 'bg-red-500/10 border-red-500/20 text-red-400' : 'bg-cyan-500/10 border-cyan-500/20 text-cyan-400'
                           )}>
                             <MapPin size={24} />
                           </div>
                           <div>
-                            <h4 className="font-bold text-lg">{report.type} reported</h4>
-                            <p className="text-sm text-slate-400 font-medium mb-1">{report.location}</p>
-                            <p className="text-[10px] text-slate-600 font-black uppercase tracking-widest">{report.id} • {report.time}</p>
+                            <h4 className="font-bold text-lg">{report.title}</h4>
+                            <p className="text-sm text-slate-400 font-medium mb-1">{report.location_name}</p>
+                            <p className="text-[10px] text-slate-600 font-black uppercase tracking-widest">{report.id.slice(0,8)} • {new Date(report.created_at || '').toLocaleDateString()}</p>
                           </div>
                         </div>
                         <div className="flex flex-col items-end gap-3">
                           <span className={cn(
                             "px-4 py-2 rounded-xl text-[10px] font-black tracking-widest uppercase",
-                            report.status === 'Resolved' ? 'bg-green-500/10 text-green-400 border border-green-500/20' : 'bg-cyan-500/10 text-cyan-400 border border-cyan-500/20'
+                            report.status === 'resolved' ? 'bg-green-500/10 text-green-400 border border-green-500/20' : 'bg-cyan-500/10 text-cyan-400 border border-cyan-500/20'
                           )}>
                             {report.status}
                           </span>
-                          <button className="text-[10px] font-black text-slate-500 hover:text-white transition-colors flex items-center gap-1">
-                            DETAILS <ArrowRight size={12} />
-                          </button>
                         </div>
                       </div>
                     ))
@@ -189,17 +255,21 @@ export default function UserDashboard() {
                   <Bell size={24} className="text-cyan-400" /> Intel Feed
                 </h2>
                 <div className="space-y-6">
-                  {notifications.map((note) => (
-                    <div key={note.id} className="relative p-6 bg-white/5 rounded-[2rem] border border-white/5 hover:bg-white/[0.08] transition-all cursor-pointer group">
-                      <div className={cn(
-                        "absolute top-6 right-6 w-2 h-2 rounded-full",
-                        note.type === 'warning' ? 'bg-orange-500' : note.type === 'success' ? 'bg-green-500' : 'bg-cyan-500'
-                      )} />
-                      <p className="text-[10px] font-black uppercase tracking-[0.2em] text-slate-500 mb-2">{note.time}</p>
-                      <h4 className="font-bold mb-2 group-hover:text-cyan-400 transition-colors">{note.title}</h4>
-                      <p className="text-sm text-slate-400 font-medium leading-relaxed">{note.message}</p>
-                    </div>
-                  ))}
+                  {alerts.length === 0 ? (
+                    <div className="text-center py-8 text-slate-600 font-bold italic">No active intel at this time.</div>
+                  ) : (
+                    alerts.map((alert) => (
+                      <div key={alert.id} className="relative p-6 bg-white/5 rounded-[2rem] border border-white/5 hover:bg-white/[0.08] transition-all cursor-pointer group">
+                        <div className={cn(
+                          "absolute top-6 right-6 w-2 h-2 rounded-full",
+                          alert.priority === 'high' ? 'bg-orange-500' : 'bg-cyan-500'
+                        )} />
+                        <p className="text-[10px] font-black uppercase tracking-[0.2em] text-slate-500 mb-2">{new Date(alert.created_at || '').toLocaleTimeString()}</p>
+                        <h4 className="font-bold mb-2 group-hover:text-cyan-400 transition-colors">{alert.title}</h4>
+                        <p className="text-sm text-slate-400 font-medium leading-relaxed">{alert.message}</p>
+                      </div>
+                    ))
+                  )}
                 </div>
                 <button className="w-full mt-10 py-5 glass rounded-[1.5rem] font-bold text-slate-400 hover:text-white transition-all flex items-center justify-center gap-2">
                   Clear All Intel

@@ -18,35 +18,61 @@ import {
   Navigation
 } from "lucide-react";
 import { cn } from "@/lib/utils";
-import { useToast, ToastContainer } from "@/components/ui/Toast";
+import { useToast } from "@/components/ui/Toast";
 import { AnimatedCounter } from "@/components/ui/AnimatedCounter";
+import { getAllTrafficReports } from "@/lib/api";
+import { TrafficReport } from "@/types/database";
+import { insforge } from "@/lib/insforge";
 
 export default function TrafficIntelligencePage() {
-  const [vehicleCount, setVehicleCount] = useState(128);
-  const [trafficLevel, setTrafficLevel] = useState<"low" | "medium" | "high">("high");
-  const { toasts, showToast, removeToast } = useToast();
+  const [vehicleCount, setVehicleCount] = useState(0);
+  const [trafficLevel, setTrafficLevel] = useState<"low" | "medium" | "high">("low");
+  const [reports, setReports] = useState<TrafficReport[]>([]);
+  const [isLoading, setIsLoading] = useState(true);
+  const { showToast } = useToast();
 
   useEffect(() => {
-    const interval = setInterval(() => {
-      setVehicleCount(prev => prev + Math.floor(Math.random() * 5) - 2);
-    }, 3000);
+    const fetchTraffic = async () => {
+      try {
+        const data = await getAllTrafficReports();
+        setReports(data);
+        setVehicleCount(data.length * 42); // Simulated density multiplier
+        
+        // Calculate aggregate traffic level
+        const levels = data.map(r => r.traffic_level);
+        if (levels.includes('high')) setTrafficLevel('high');
+        else if (levels.includes('medium')) setTrafficLevel('medium');
+        else setTrafficLevel('low');
+        
+      } catch (err) {
+        console.error("Traffic sync error:", err);
+      } finally {
+        setIsLoading(false);
+      }
+    };
 
-    const alertTimer = setTimeout(() => {
-      showToast("Congestion Spike: Broadway Northbound", "warning");
-    }, 5000);
+    fetchTraffic();
+
+    insforge.realtime.connect().then(() => {
+      insforge.realtime.subscribe('traffic_reports');
+      insforge.realtime.on('INSERT_traffic_reports', (payload: any) => {
+        setReports(prev => [payload.record, ...prev]);
+        setVehicleCount(prev => prev + 1);
+        showToast("New Traffic Intelligence Logged", "info");
+      });
+    });
 
     return () => {
-      clearInterval(interval);
-      clearTimeout(alertTimer);
+      insforge.realtime.unsubscribe('traffic_reports');
     };
-  }, []);
+  }, [showToast]);
 
   return (
     <div className="flex min-h-screen bg-[#020617] text-white overflow-hidden">
       <Sidebar />
       
       <main className="flex-1 flex flex-col relative overflow-y-auto">
-        <ToastContainer toasts={toasts} removeToast={removeToast} />
+  
         <DashboardNav />
 
         <div className="p-10 space-y-10">
@@ -244,23 +270,28 @@ export default function TrafficIntelligencePage() {
                 <h3 className="text-xl font-bold italic tracking-tight mb-8">Intelligence Log</h3>
                 
                 <div className="space-y-6">
-                   <div className="p-6 rounded-[2rem] bg-red-500/10 border border-red-500/20 hover:bg-red-500/20 transition-all cursor-pointer group">
-                      <div className="flex items-center gap-3 mb-2">
-                        <AlertCircle size={16} className="text-red-400" />
-                        <span className="text-[10px] font-black uppercase tracking-widest text-red-400">Critical Congestion</span>
-                      </div>
-                      <p className="text-sm font-bold mb-1">Broadway North Sector</p>
-                      <p className="text-[10px] text-slate-500 font-bold">Detection time: 2 mins ago</p>
-                   </div>
-
-                   <div className="p-6 rounded-[2rem] bg-cyan-500/10 border border-cyan-500/20 hover:bg-cyan-500/20 transition-all cursor-pointer group">
-                      <div className="flex items-center gap-3 mb-2">
-                        <ShieldCheck size={16} className="text-cyan-400" />
-                        <span className="text-[10px] font-black uppercase tracking-widest text-cyan-400">System Notification</span>
-                      </div>
-                      <p className="text-sm font-bold mb-1">Neural Grid Optimized</p>
-                      <p className="text-[10px] text-slate-500 font-bold">Detection time: 15 mins ago</p>
-                   </div>
+                   {reports.length === 0 ? (
+                     <div className="text-center py-8 text-slate-600 font-bold italic">No intelligence logs found.</div>
+                   ) : (
+                     reports.slice(0, 3).map((report) => (
+                       <div key={report.id} className={cn(
+                         "p-6 rounded-[2rem] border transition-all cursor-pointer group",
+                         report.traffic_level === 'high' ? "bg-red-500/10 border-red-500/20 hover:bg-red-500/20" : 
+                         report.traffic_level === 'medium' ? "bg-orange-500/10 border-orange-500/20 hover:bg-orange-500/20" :
+                         "bg-cyan-500/10 border-cyan-500/20 hover:bg-cyan-500/20"
+                       )}>
+                          <div className="flex items-center gap-3 mb-2">
+                            <AlertCircle size={16} className={report.traffic_level === 'high' ? "text-red-400" : "text-cyan-400"} />
+                            <span className={cn(
+                              "text-[10px] font-black uppercase tracking-widest",
+                              report.traffic_level === 'high' ? "text-red-400" : "text-cyan-400"
+                            )}>{report.traffic_level} CONGESTION</span>
+                          </div>
+                          <p className="text-sm font-bold mb-1">{report.area_name}</p>
+                          <p className="text-[10px] text-slate-500 font-bold">{new Date(report.created_at || '').toLocaleTimeString()}</p>
+                       </div>
+                     ))
+                   )}
 
                    <button className="w-full py-4 text-xs font-black uppercase tracking-[0.3em] text-slate-500 hover:text-white transition-all border-t border-white/5 mt-4">
                      Access Archived Logs

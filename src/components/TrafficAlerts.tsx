@@ -1,5 +1,7 @@
 "use client";
 import { useState, useEffect, useMemo, useRef } from "react";
+import { getAllAlerts } from "@/lib/api";
+import { insforge } from "@/lib/insforge";
 import { motion, AnimatePresence } from "framer-motion";
 import { 
   AlertTriangle, 
@@ -104,7 +106,33 @@ const INITIAL_ALERTS: TrafficAlert[] = [
 export default function TrafficAlerts({ onClose }: { onClose: () => void }) {
   const { user } = useAuth();
   const { showToast } = useToast();
-  const [alerts, setAlerts] = useState<TrafficAlert[]>(INITIAL_ALERTS);
+  const [alerts, setAlerts] = useState<TrafficAlert[]>([]);
+
+  useEffect(() => {
+    async function loadAlerts() {
+      try {
+        const data = await getAllAlerts();
+        if (data) setAlerts(data);
+      } catch (error) {
+        console.error("Failed to load alerts:", error);
+      }
+    }
+    loadAlerts();
+
+    insforge.realtime.connect().then(() => {
+      insforge.realtime.subscribe('alerts');
+      insforge.realtime.on('INSERT_alert', (payload: any) => {
+        setAlerts(prev => [payload.record, ...prev]);
+      });
+      insforge.realtime.on('UPDATE_alert', (payload: any) => {
+        setAlerts(prev => prev.map(a => a.id === payload.id ? payload.record : a));
+      });
+    });
+
+    return () => {
+      insforge.realtime.unsubscribe('alerts');
+    };
+  }, []);
   const [userLocation, setUserLocation] = useState<{ lat: number; lng: number } | null>(null);
   const [isReporting, setIsReporting] = useState(false);
   const [filterRadius, setFilterRadius] = useState(5); // 5km
@@ -131,31 +159,8 @@ export default function TrafficAlerts({ onClose }: { onClose: () => void }) {
     return (R * c).toFixed(1);
   };
 
-  // Real-Time Simulation
-  useEffect(() => {
-    const interval = setInterval(() => {
-      if (Math.random() > 0.8) {
-        // Simulate a new AI alert
-        const newAlert: TrafficAlert = {
-          id: `ALR-${Math.floor(Math.random() * 1000)}`,
-          type: "traffic",
-          description: "Localized bottleneck detected by satellite imaging.",
-          lat: 40.7 + Math.random() * 0.1,
-          lng: -74.0 + Math.random() * 0.1,
-          locationName: "Autonomous Grid Sector",
-          timestamp: Date.now(),
-          severity: "low",
-          status: "active",
-          reportedBy: "AI",
-          votes: 1
-        };
-        setAlerts(prev => [newAlert, ...prev]);
-        showToast("New AI Intelligence Alert", "info");
-      }
-    }, 15000);
+  // Real-Time handling is managed by the first useEffect (lines 111-135)
 
-    return () => clearInterval(interval);
-  }, [showToast]);
 
   // Geolocation
   useEffect(() => {

@@ -10,7 +10,7 @@ import Link from "next/link";
 import { Bell, Camera, User, Menu, X, LogOut, LayoutDashboard } from "lucide-react";
 import { motion, AnimatePresence } from "framer-motion";
 import { useState, useEffect } from "react";
-import { useToast, ToastContainer } from "@/components/ui/Toast";
+import { useToast } from "@/components/ui/Toast";
 import { cn } from "@/lib/utils";
 import { useAuth } from "@/context/AuthContext";
 import { useRouter } from "next/navigation";
@@ -27,7 +27,7 @@ export default function LandingPage() {
   const [isExploring, setIsExploring] = useState(false);
   const [expandedModule, setExpandedModule] = useState<string | null>(null);
   const [isMobileMenuOpen, setIsMobileMenuOpen] = useState(false);
-  const { toasts, showToast, removeToast } = useToast();
+  const { showToast } = useToast();
 
   useEffect(() => {
     if (!isLoading && !user) {
@@ -58,7 +58,7 @@ export default function LandingPage() {
   }
 
   const navLinks = [
-    ...(user?.role === "admin" ? [{ label: "Dashboard", href: "/dashboard" }] : []),
+    ...(user?.role === "authority" ? [{ label: "Dashboard", href: "/dashboard" }] : []),
     { label: "Features", href: "#features" },
     { label: "Live Map", href: "#map" },
     { label: "Trust", href: "#trust" },
@@ -66,7 +66,7 @@ export default function LandingPage() {
 
   return (
     <main className="bg-[#020617] text-white relative min-h-screen">
-      <ToastContainer toasts={toasts} removeToast={removeToast} />
+
       
       <nav className={cn(
         "fixed top-0 left-0 right-0 z-50 transition-all duration-500 py-6 px-6",
@@ -134,7 +134,7 @@ export default function LandingPage() {
             </div>
 
             <div className="flex items-center gap-4">
-              {user?.role === "admin" && (
+              {user?.role === "authority" && (
                 <button 
                   onClick={() => router.push("/dashboard")}
                   className="hidden lg:flex items-center gap-2 glass px-5 py-2.5 rounded-xl border-white/10 hover:bg-white/5 transition-all text-[10px] font-black uppercase tracking-[0.2em]"
@@ -275,7 +275,7 @@ export default function LandingPage() {
                   <h4 className="font-bold mb-8 text-lg">Platform</h4>
                   <ul className="space-y-4 text-slate-400 font-medium">
                     <li><Link href="/report" className="hover:text-cyan-400 transition-colors">Incident Reporting</Link></li>
-                    {user?.role === "admin" && (
+                    {user?.role === "authority" && (
                       <li><Link href="/dashboard" className="hover:text-cyan-400 transition-colors">Authority Dashboard</Link></li>
                     )}
                     <li><a href="#" className="hover:text-cyan-400 transition-colors">Smart Navigation</a></li>
@@ -424,7 +424,7 @@ export default function LandingPage() {
                         { id: "traffic", title: "AI Traffic Detection", desc: "Detect and predict traffic congestion using neural AI.", icon: "🚦" },
                         { id: "complaint", title: "Complaint Tracking", desc: "Track issues with smart priority and authority handling.", icon: "📊" },
                         { id: "alerts", title: "Real-Time Traffic Alerts", desc: "Live alerts for accidents, congestion, and roadblocks.", icon: "⚡" },
-                        ...(user?.role === "admin" ? [{ id: "dashboard", title: "Authority Dashboard", desc: "Full infrastructure command and data visualization center.", icon: "🖥️" }] : [])
+                        ...(user?.role === "authority" ? [{ id: "dashboard", title: "Authority Dashboard", desc: "Full infrastructure command and data visualization center.", icon: "🖥️" }] : [])
                       ].map((feature, i) => (
                         <motion.div
                           key={feature.id}

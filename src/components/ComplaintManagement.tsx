@@ -1,6 +1,9 @@
 "use client";
-import { useState, useEffect } from "react";
+import { useState, useEffect, useRef } from "react";
+import { getAllComplaints, updateComplaintStatus, createComplaint, uploadImage } from "@/lib/api";
+import { insforge } from "@/lib/insforge";
 import { motion, AnimatePresence } from "framer-motion";
+import { useToast } from "@/components/ui/Toast";
 import { 
   AlertCircle, 
   CheckCircle2, 
@@ -42,7 +45,7 @@ interface Complaint {
   votes: number;
   reporter: string;
   category: string;
-  images: string[];
+  image_url?: string;
 }
 
 const MOCK_COMPLAINTS: Complaint[] = [
@@ -57,7 +60,7 @@ const MOCK_COMPLAINTS: Complaint[] = [
     votes: 12,
     reporter: "John Doe",
     category: "Infrastructure",
-    images: ["/pothole.jpg"]
+    image_url: "https://images.unsplash.com/photo-1545147418-4f1e65496f9b?auto=format&fit=crop&q=80&w=400"
   },
   {
     id: "CMP-002",
@@ -70,7 +73,7 @@ const MOCK_COMPLAINTS: Complaint[] = [
     votes: 45,
     reporter: "Jane Smith",
     category: "Road Safety",
-    images: ["/pothole.jpg"]
+    image_url: "https://images.unsplash.com/photo-1545147418-4f1e65496f9b?auto=format&fit=crop&q=80&w=400"
   },
   {
     id: "CMP-003",
@@ -83,7 +86,7 @@ const MOCK_COMPLAINTS: Complaint[] = [
     votes: 3,
     reporter: "Mike Ross",
     category: "Sanitation",
-    images: ["/pothole.jpg"]
+    image_url: "https://images.unsplash.com/photo-1545147418-4f1e65496f9b?auto=format&fit=crop&q=80&w=400"
   }
 ];
 
@@ -93,7 +96,34 @@ interface ComplaintManagementProps {
 
 export default function ComplaintManagement({ onClose }: ComplaintManagementProps) {
   const { user } = useAuth();
-  const [complaints, setComplaints] = useState<Complaint[]>(MOCK_COMPLAINTS);
+  const [complaints, setComplaints] = useState<Complaint[]>([]);
+
+  useEffect(() => {
+    async function fetchComplaints() {
+      try {
+        const data = await getAllComplaints();
+        if (data) setComplaints(data as any);
+      } catch (error) {
+        console.error("Failed to load complaints:", error);
+      }
+    }
+    fetchComplaints();
+
+    insforge.realtime.connect().then(() => {
+      insforge.realtime.subscribe('complaints');
+      insforge.realtime.on('INSERT_complaint', (payload: any) => {
+        setComplaints(prev => [payload.record, ...prev]);
+      });
+      insforge.realtime.on('UPDATE_complaint', (payload: any) => {
+        setComplaints(prev => prev.map(c => c.id === payload.id ? payload.record : c));
+      });
+    });
+
+    return () => {
+      insforge.realtime.unsubscribe('complaints');
+      // don't disconnect entirely if other components use it, but safe to unsubscribe
+    };
+  }, []);
   const [activeTab, setActiveTab] = useState<"all" | "my" | "nearby">("all");
   const [isAdding, setIsAdding] = useState(false);
   const [selectedComplaint, setSelectedComplaint] = useState<Complaint | null>(null);
@@ -101,13 +131,18 @@ export default function ComplaintManagement({ onClose }: ComplaintManagementProp
   // Render different views based on role
   if (!user) return <GuestView onClose={onClose} />;
   
-  if (user.role === "authority" || user.role === "admin") {
+  if (user.role === "authority") {
     return (
       <AuthorityView 
         complaints={complaints} 
         onClose={onClose} 
-        onUpdateStatus={(id, status) => {
-          setComplaints(prev => prev.map(c => c.id === id ? { ...c, status } : c));
+        onUpdateStatus={async (id: string, status: string) => {
+          try {
+            await updateComplaintStatus(id, status);
+            setComplaints(prev => prev.map(c => c.id === id ? { ...c, status } : c));
+          } catch (e) {
+            console.error("Failed to update status", e);
+          }
         }}
       />
     );
@@ -168,8 +203,72 @@ function GuestView({ onClose }: { onClose: () => void }) {
 
 // --- CITIZEN VIEW ---
 function CitizenView({ complaints, onClose, onAdd, selectedComplaint, setSelectedComplaint }: any) {
+  const { user } = useAuth();
+  const { showToast } = useToast();
   const [isReporting, setIsReporting] = useState(false);
+  const [isSubmitting, setIsSubmitting] = useState(false);
+  const [uploadingImage, setUploadingImage] = useState(false);
+  const [formData, setFormData] = useState({
+    title: "",
+    category: "Infrastructure",
+    description: "",
+    images: [] as string[]
+  });
   
+  const fileInputRef = useRef<HTMLInputElement>(null);
+
+  const handleImageUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+
+    setUploadingImage(true);
+    showToast("Uploading infrastructure telemetry...", "info");
+    try {
+      const url = await uploadImage(file);
+      setFormData(prev => ({ ...prev, images: [...prev.images, url] }));
+      showToast("Telemetry synced successfully", "success");
+    } catch (error) {
+      showToast("Upload failed. Grid interference detected.", "error");
+    } finally {
+      setUploadingImage(false);
+    }
+  };
+
+  const handleSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!formData.title || !formData.description) {
+      showToast("Please fill in all telemetry fields", "error");
+      return;
+    }
+
+    setIsSubmitting(true);
+    showToast("Transmitting report to grid...", "info");
+    
+    try {
+      await createComplaint({
+        user_id: user.id,
+        title: formData.title,
+        description: formData.description,
+        category: formData.category,
+        image_url: formData.images[0] || "",
+        status: 'pending',
+        priority: 'medium',
+        latitude: 0, // In a real app, we'd use current position
+        longitude: 0,
+        address: "Citizen Location",
+        votes: 0
+      });
+
+      showToast("Report successfully indexed in city database", "success");
+      setIsReporting(false);
+      setFormData({ title: "", category: "Infrastructure", description: "", images: [] });
+    } catch (error) {
+      showToast("Transmission failed. Re-trying authorized...", "error");
+    } finally {
+      setIsSubmitting(false);
+    }
+  };
+
   return (
     <div className="w-full max-w-6xl mx-auto space-y-8 pb-20 relative">
       <div className="flex items-center justify-between glass p-8 rounded-[2.5rem] border-white/5">
@@ -249,15 +348,25 @@ function CitizenView({ complaints, onClose, onAdd, selectedComplaint, setSelecte
                        <h3 className="text-2xl font-black italic tracking-tighter uppercase">New Incident Report</h3>
                     </div>
 
-                    <div className="space-y-8">
+                    <form onSubmit={handleSubmit} className="space-y-8">
                        <div className="grid md:grid-cols-2 gap-8">
                           <div className="space-y-3">
                              <label className="text-[10px] font-black uppercase tracking-widest text-slate-500">Subject</label>
-                             <input type="text" placeholder="e.g. Broken Water Pipe" className="w-full glass bg-white/[0.02] border-white/10 rounded-2xl p-4 text-sm outline-none focus:border-cyan-500/40" />
+                             <input 
+                                type="text" 
+                                value={formData.title}
+                                onChange={(e) => setFormData(prev => ({ ...prev, title: e.target.value }))}
+                                placeholder="e.g. Broken Water Pipe" 
+                                className="w-full glass bg-white/[0.02] border-white/10 rounded-2xl p-4 text-sm outline-none focus:border-cyan-500/40" 
+                             />
                           </div>
                           <div className="space-y-3">
                              <label className="text-[10px] font-black uppercase tracking-widest text-slate-500">Category</label>
-                             <select className="w-full glass bg-white/[0.02] border-white/10 rounded-2xl p-4 text-sm outline-none focus:border-cyan-500/40 appearance-none">
+                             <select 
+                                value={formData.category}
+                                onChange={(e) => setFormData(prev => ({ ...prev, category: e.target.value }))}
+                                className="w-full glass bg-white/[0.02] border-white/10 rounded-2xl p-4 text-sm outline-none focus:border-cyan-500/40 appearance-none bg-slate-900"
+                             >
                                 <option>Infrastructure</option>
                                 <option>Sanitation</option>
                                 <option>Road Safety</option>
@@ -267,23 +376,67 @@ function CitizenView({ complaints, onClose, onAdd, selectedComplaint, setSelecte
                        
                        <div className="space-y-3">
                           <label className="text-[10px] font-black uppercase tracking-widest text-slate-500">Telemetry Details</label>
-                          <textarea placeholder="Describe the structural anomaly..." className="w-full glass bg-white/[0.02] border-white/10 rounded-[2rem] p-6 text-sm outline-none focus:border-cyan-500/40 h-32 resize-none" />
+                          <textarea 
+                             value={formData.description}
+                             onChange={(e) => setFormData(prev => ({ ...prev, description: e.target.value }))}
+                             placeholder="Describe the structural anomaly..." 
+                             className="w-full glass bg-white/[0.02] border-white/10 rounded-[2rem] p-6 text-sm outline-none focus:border-cyan-500/40 h-32 resize-none" 
+                          />
                        </div>
 
-                       <div className="border-2 border-dashed border-white/5 rounded-[2.5rem] p-12 text-center group hover:border-cyan-500/30 transition-all cursor-pointer">
-                          <ImageIcon size={40} className="mx-auto mb-4 text-slate-600 group-hover:text-cyan-400 transition-colors" />
-                          <p className="text-xs font-bold text-slate-500 uppercase tracking-widest">Upload Mission Media</p>
+                       <input 
+                          type="file" 
+                          ref={fileInputRef}
+                          onChange={handleImageUpload}
+                          className="hidden" 
+                          accept="image/*"
+                       />
+
+                       <div 
+                          onClick={() => fileInputRef.current?.click()}
+                          className={cn(
+                            "border-2 border-dashed border-white/5 rounded-[2.5rem] p-12 text-center group hover:border-cyan-500/30 transition-all cursor-pointer relative overflow-hidden",
+                            uploadingImage && "opacity-50 pointer-events-none"
+                          )}
+                       >
+                          {formData.images.length > 0 ? (
+                            <div className="relative group/img">
+                               <img src={formData.images[0]} alt="Telemetry Preview" className="max-h-48 mx-auto rounded-2xl shadow-2xl" />
+                               <div className="absolute inset-0 bg-black/40 flex items-center justify-center opacity-0 group-hover/img:opacity-100 transition-opacity">
+                                  <p className="text-white text-xs font-black uppercase">Click to change</p>
+                               </div>
+                            </div>
+                          ) : (
+                            <>
+                               {uploadingImage ? (
+                                 <Loader2 size={40} className="mx-auto mb-4 text-cyan-400 animate-spin" />
+                               ) : (
+                                 <ImageIcon size={40} className="mx-auto mb-4 text-slate-600 group-hover:text-cyan-400 transition-colors" />
+                               )}
+                               <p className="text-xs font-bold text-slate-500 uppercase tracking-widest">
+                                  {uploadingImage ? "Synchronizing Data..." : "Upload Mission Media"}
+                               </p>
+                            </>
+                          )}
                        </div>
 
                        <div className="flex gap-4">
-                          <button className="flex-1 neon-gradient py-5 rounded-2xl text-black font-black text-xs uppercase tracking-[0.2em] shadow-[0_0_30px_rgba(34,211,238,0.2)] hover:scale-[1.02] transition-all">
-                             Transmit Report
+                          <button 
+                             type="submit"
+                             disabled={isSubmitting || uploadingImage}
+                             className="flex-1 neon-gradient py-5 rounded-2xl text-black font-black text-xs uppercase tracking-[0.2em] shadow-[0_0_30px_rgba(34,211,238,0.2)] hover:scale-[1.02] transition-all disabled:opacity-50"
+                          >
+                             {isSubmitting ? "TRANSMITTING..." : "Transmit Report"}
                           </button>
-                          <button onClick={() => setIsReporting(false)} className="px-10 py-5 rounded-2xl glass border-white/5 text-slate-500 hover:text-white transition-all uppercase text-[10px] font-black">
+                          <button 
+                             type="button"
+                             onClick={() => setIsReporting(false)} 
+                             className="px-10 py-5 rounded-2xl glass border-white/5 text-slate-500 hover:text-white transition-all uppercase text-[10px] font-black"
+                          >
                              Abort
                           </button>
                        </div>
-                    </div>
+                    </form>
                  </motion.div>
                ) : (
                  <motion.div 
@@ -303,7 +456,10 @@ function CitizenView({ complaints, onClose, onAdd, selectedComplaint, setSelecte
                       >
                          <div className="flex flex-col md:flex-row gap-8">
                             <div className="w-full md:w-48 aspect-video rounded-2xl bg-slate-900 overflow-hidden relative border border-white/5">
-                               <div className="absolute inset-0 bg-[url('https://images.unsplash.com/photo-1545147418-4f1e65496f9b?auto=format&fit=crop&q=80&w=400')] bg-cover bg-center opacity-40" />
+                               <div 
+                                 className="absolute inset-0 bg-cover bg-center opacity-60" 
+                                 style={{ backgroundImage: `url(${complaint.image_url || 'https://images.unsplash.com/photo-1545147418-4f1e65496f9b?auto=format&fit=crop&q=80&w=400'})` }}
+                               />
                                <div className="absolute top-3 right-3 p-2 glass rounded-lg text-[8px] font-black text-white uppercase tracking-widest">
                                   {complaint.status}
                                </div>
@@ -391,9 +547,12 @@ function CitizenView({ complaints, onClose, onAdd, selectedComplaint, setSelecte
 
                 <div className="grid md:grid-cols-2 gap-12 relative z-10">
                    <div className="space-y-8">
-                      <div className="aspect-video rounded-[2.5rem] bg-slate-900 border border-white/10 overflow-hidden">
-                         <div className="absolute inset-0 bg-[url('https://images.unsplash.com/photo-1545147418-4f1e65496f9b?auto=format&fit=crop&q=80&w=800')] bg-cover bg-center" />
-                      </div>
+                       <div className="aspect-video rounded-[2.5rem] bg-slate-900 border border-white/10 overflow-hidden relative">
+                          <div 
+                            className="absolute inset-0 bg-cover bg-center" 
+                            style={{ backgroundImage: `url(${selectedComplaint.image_url || 'https://images.unsplash.com/photo-1545147418-4f1e65496f9b?auto=format&fit=crop&q=80&w=800'})` }}
+                          />
+                       </div>
                       
                       <div className="p-8 bg-white/5 rounded-[2.5rem] border border-white/5 space-y-4">
                          <p className="text-[10px] font-black text-slate-600 uppercase tracking-widest">Progress Timeline</p>
@@ -459,12 +618,13 @@ function CitizenView({ complaints, onClose, onAdd, selectedComplaint, setSelecte
 
 // --- AUTHORITY VIEW ---
 function AuthorityView({ complaints, onClose, onUpdateStatus }: any) {
-  const [stats] = useState({
-    total: 124,
-    pending: 45,
-    resolved: 72,
-    avgTime: "18.4h"
-  });
+  const stats = {
+    total: complaints.length,
+    pending: complaints.filter(c => c.status === 'pending').length,
+    resolved: complaints.filter(c => c.status === 'resolved').length,
+    avgTime: "18.4h" // Still mock as we don't have duration data yet
+  };
+
 
   return (
     <div className="w-full max-w-7xl mx-auto space-y-8 pb-20 relative">

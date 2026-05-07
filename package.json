@@ -9,6 +9,9 @@
     "lint": "eslint"
   },
   "dependencies": {
+    "@insforge/sdk": "^1.2.7",
+    "@react-google-maps/api": "^2.20.8",
+    "@supabase/supabase-js": "^2.105.3",
     "@types/leaflet": "^1.9.21",
     "axios": "^1.16.0",
     "body-parser": "^2.2.2",

@@ -34,27 +34,80 @@ interface TrafficCommandCenterProps {
 export default function TrafficCommandCenter({ onClose }: TrafficCommandCenterProps) {
   const [activeArea, setActiveArea] = useState("Downtown Grid");
   const [vehicleCount, setVehicleCount] = useState(1248);
-  const [density, setDensity] = useState<"Low" | "Medium" | "High">("High");
+  const [density, setDensity] = useState<"Low" | "Medium" | "High" | "Critical">("High");
   const [showHeatmap, setShowHeatmap] = useState(true);
   const [showRoutes, setShowRoutes] = useState(true);
   const [alerts, setAlerts] = useState<string[]>([]);
   const [lastUpdated, setLastUpdated] = useState("just now");
   
-  // Simulation for live updates
+  // New Intelligent State
+  const [userPos, setUserPos] = useState({ x: 200, y: 100 });
+  const [currentWaitTime, setCurrentWaitTime] = useState(12);
+  const [prediction, setPrediction] = useState("Traffic expected to increase by 35%");
+  const [detectedIssue, setDetectedIssue] = useState<{type: string, confidence: number} | null>(null);
+  const [signalAlert, setSignalAlert] = useState<{active: boolean, message: string, severity: 'RED' | 'ORANGE' | 'GREEN'} | null>(null);
+  const [avgSpeed, setAvgSpeed] = useState(24);
+
+  // Simulation for live updates and AI logic
   useEffect(() => {
     const interval = setInterval(() => {
-      setVehicleCount(prev => prev + Math.floor(Math.random() * 5) - 2);
-      
-      if (Math.random() > 0.85) {
-        const newAlert = Math.random() > 0.5 
-          ? "🚨 Severe congestion detected in Downtown" 
-          : "⚠️ Traffic rapidly increasing near Highway";
-        setAlerts(prev => [newAlert, ...prev.slice(0, 2)]);
+      // Move user marker (simulate GPS)
+      setUserPos(prev => {
+        let newX = prev.x + (Math.random() * 2 - 0.5);
+        let newY = prev.y + (Math.random() * 4 + 2);
+        if (newY > 600) newY = 0; // Loop
+        return { x: newX, y: newY };
+      });
+
+      // AI Congestion Detection Logic
+      setVehicleCount(prev => {
+        const delta = Math.floor(Math.random() * 10) - 4;
+        const newCount = prev + delta;
+        if (newCount > 1500) setDensity("Critical");
+        else if (newCount > 1000) setDensity("High");
+        else if (newCount > 500) setDensity("Medium");
+        else setDensity("Low");
+        return newCount;
+      });
+
+      // Signal Proximity Logic (Simulate signal at Y=300)
+      const distToSignal = Math.abs(userPos.y - 300);
+      if (distToSignal < 50) {
+        if (density === "High" || density === "Critical") {
+          setSignalAlert({ 
+            active: true, 
+            message: "Critical Congestion: Red Signal Warning", 
+            severity: "RED" 
+          });
+          setAvgSpeed(8);
+        } else {
+          setSignalAlert({ 
+            active: true, 
+            message: "Moderate Flow: Approach with Caution", 
+            severity: "ORANGE" 
+          });
+          setAvgSpeed(22);
+        }
+      } else {
+        setSignalAlert(null);
+        setAvgSpeed(density === "Low" ? 45 : 32);
       }
-    }, 3000);
+
+      // Random AI Issue Detection
+      if (Math.random() > 0.92) {
+        const issues = ["Accident Detected", "Road Blockage", "Vehicle Breakdown", "Illegal Parking"];
+        const type = issues[Math.floor(Math.random() * issues.length)];
+        setDetectedIssue({ type, confidence: 0.85 + Math.random() * 0.12 });
+        setAlerts(prev => [`🚨 ${type} detected in ${activeArea}`, ...prev.slice(0, 2)]);
+      }
+
+      // Wait time prediction engine
+      setCurrentWaitTime(Math.floor((vehicleCount / 100) * (density === "Critical" ? 2.5 : density === "High" ? 1.5 : 0.8)));
+
+    }, 2000);
     
     return () => clearInterval(interval);
-  }, []);
+  }, [userPos.y, density, vehicleCount, activeArea]);
 
   return (
     <div className="w-full max-w-7xl mx-auto space-y-8 relative pb-20">
@@ -148,26 +201,76 @@ export default function TrafficCommandCenter({ onClose }: TrafficCommandCenterPr
                 />
               </svg>
 
-              {/* Congestion Hotspots */}
-              <div className="absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 w-48 h-48 bg-red-500/20 blur-[60px] rounded-full animate-pulse" />
-              <div className="absolute top-1/4 right-1/4 w-32 h-32 bg-orange-500/10 blur-[40px] rounded-full animate-pulse" />
+                {/* Congestion Hotspots */}
+                <div className={cn(
+                  "absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 w-48 h-48 blur-[60px] rounded-full animate-pulse",
+                  density === 'Critical' ? "bg-red-600/30" : density === 'High' ? "bg-red-500/20" : "bg-orange-500/10"
+                )} />
+                
+                {/* LIVE USER MARKER */}
+                <motion.div 
+                  className="absolute z-30"
+                  animate={{ left: userPos.x, top: userPos.y }}
+                  transition={{ duration: 2, ease: "linear" }}
+                >
+                   <div className="relative">
+                      <div className="w-8 h-8 bg-cyan-500 rounded-full flex items-center justify-center shadow-[0_0_20px_rgba(34,211,238,0.8)] border-4 border-white/20">
+                         <Navigation size={14} className="text-black rotate-45" />
+                      </div>
+                      <div className="absolute top-full left-1/2 -translate-x-1/2 mt-2 glass px-2 py-1 rounded-md border-white/10 whitespace-nowrap">
+                         <p className="text-[8px] font-black uppercase text-cyan-400">Live GPS</p>
+                      </div>
+                   </div>
+                </motion.div>
 
-              {/* Map Interaction Elements */}
-              <div className="absolute top-[280px] left-[350px] group/marker cursor-pointer">
-                 <div className="w-6 h-6 bg-red-500 rounded-full flex items-center justify-center shadow-[0_0_20px_rgba(239,68,68,0.8)] border-4 border-white/20 animate-bounce">
-                    <div className="w-1.5 h-1.5 bg-white rounded-full" />
-                 </div>
-                 <div className="absolute bottom-full left-1/2 -translate-x-1/2 mb-4 opacity-0 group-hover/marker:opacity-100 transition-all scale-95 group-hover/marker:scale-100">
-                    <div className="glass p-4 rounded-2xl border-white/10 w-48 shadow-2xl">
-                       <p className="text-xs font-black uppercase tracking-widest text-red-400 mb-1">Heavy Congestion</p>
-                       <p className="font-bold text-sm mb-2">Central Tech Corridor</p>
-                       <div className="flex justify-between items-center text-[10px] text-slate-400">
-                          <span>Density: 94%</span>
-                          <span className="text-red-400">+12 mins delay</span>
+                {/* SIGNAL ALERT OVERLAY */}
+                <AnimatePresence>
+                  {signalAlert && (
+                    <motion.div 
+                      initial={{ opacity: 0, scale: 0.9, y: 20 }}
+                      animate={{ opacity: 1, scale: 1, y: 0 }}
+                      exit={{ opacity: 0, scale: 0.9 }}
+                      className="absolute top-[250px] left-1/2 -translate-x-1/2 z-40"
+                    >
+                       <div className={cn(
+                         "glass p-6 rounded-[2.5rem] border-2 flex items-center gap-4 shadow-2xl backdrop-blur-2xl",
+                         signalAlert.severity === 'RED' ? "border-red-500/50 bg-red-500/10" : "border-orange-500/50 bg-orange-500/10"
+                       )}>
+                          <div className={cn(
+                            "w-12 h-12 rounded-2xl flex items-center justify-center",
+                            signalAlert.severity === 'RED' ? "bg-red-500 text-white" : "bg-orange-500 text-white"
+                          )}>
+                             <AlertTriangle size={24} />
+                          </div>
+                          <div>
+                             <p className="text-[10px] font-black uppercase tracking-widest opacity-60 mb-1">Signal Alert</p>
+                             <p className="font-black italic text-xl leading-none">{signalAlert.message}</p>
+                             <div className="flex gap-4 mt-2">
+                                <p className="text-[10px] font-bold"><span className="opacity-50">Wait:</span> {currentWaitTime}m</p>
+                                <p className="text-[10px] font-bold text-cyan-400">Alt Route Saves 9m</p>
+                             </div>
+                          </div>
                        </div>
-                    </div>
-                 </div>
-              </div>
+                    </motion.div>
+                  )}
+                </AnimatePresence>
+
+                {/* Map Interaction Elements */}
+                <div className="absolute top-[280px] left-[350px] group/marker cursor-pointer">
+                   <div className="w-6 h-6 bg-red-500 rounded-full flex items-center justify-center shadow-[0_0_20px_rgba(239,68,68,0.8)] border-4 border-white/20 animate-bounce">
+                      <div className="w-1.5 h-1.5 bg-white rounded-full" />
+                   </div>
+                   <div className="absolute bottom-full left-1/2 -translate-x-1/2 mb-4 opacity-0 group-hover/marker:opacity-100 transition-all scale-95 group-hover/marker:scale-100">
+                      <div className="glass p-4 rounded-2xl border-white/10 w-48 shadow-2xl">
+                         <p className="text-xs font-black uppercase tracking-widest text-red-400 mb-1">Heavy Congestion</p>
+                         <p className="font-bold text-sm mb-2">Central Tech Corridor</p>
+                         <div className="flex justify-between items-center text-[10px] text-slate-400">
+                            <span>Density: 94%</span>
+                            <span className="text-red-400">+{currentWaitTime} mins delay</span>
+                         </div>
+                      </div>
+                   </div>
+                </div>
 
               {showHeatmap && (
                 <div className="absolute inset-0 pointer-events-none">
@@ -252,20 +355,39 @@ export default function TrafficCommandCenter({ onClose }: TrafficCommandCenterPr
 
                   {/* AI Bounding Boxes */}
                   <div className="absolute inset-0 p-4">
-                     <motion.div 
-                       className="absolute top-[20%] left-[30%] w-24 h-16 border-2 border-cyan-400 rounded-lg"
-                       animate={{ scale: [1, 1.05, 1] }}
-                       transition={{ duration: 3, repeat: Infinity }}
-                     >
-                        <span className="absolute -top-6 left-0 bg-cyan-400 text-black text-[8px] font-black px-2 py-1 rounded">CAR_082</span>
-                     </motion.div>
-                     <motion.div 
-                       className="absolute top-[50%] left-[60%] w-32 h-20 border-2 border-purple-400 rounded-lg"
-                       animate={{ scale: [1, 1.02, 1] }}
-                       transition={{ duration: 4, repeat: Infinity }}
-                     >
-                        <span className="absolute -top-6 left-0 bg-purple-400 text-white text-[8px] font-black px-2 py-1 rounded">TRUCK_014</span>
-                     </motion.div>
+                     {detectedIssue ? (
+                       <motion.div 
+                         initial={{ opacity: 0, scale: 0.8 }}
+                         animate={{ opacity: 1, scale: 1 }}
+                         className={cn(
+                           "absolute top-[30%] left-[40%] px-4 py-2 rounded-xl border-2 backdrop-blur-md",
+                           detectedIssue.type.includes('Accident') ? "border-red-500 bg-red-500/20" : "border-orange-500 bg-orange-500/20"
+                         )}
+                       >
+                          <div className="flex items-center gap-2">
+                             <div className="w-2 h-2 rounded-full bg-white animate-ping" />
+                             <p className="text-[10px] font-black uppercase text-white tracking-widest">{detectedIssue.type}</p>
+                          </div>
+                          <p className="text-[8px] font-bold text-white/70">Confidence: {(detectedIssue.confidence * 100).toFixed(1)}%</p>
+                       </motion.div>
+                     ) : (
+                       <>
+                         <motion.div 
+                           className="absolute top-[20%] left-[30%] w-24 h-16 border-2 border-cyan-400 rounded-lg"
+                           animate={{ scale: [1, 1.05, 1] }}
+                           transition={{ duration: 3, repeat: Infinity }}
+                         >
+                            <span className="absolute -top-6 left-0 bg-cyan-400 text-black text-[8px] font-black px-2 py-1 rounded">CAR_082</span>
+                         </motion.div>
+                         <motion.div 
+                           className="absolute top-[50%] left-[60%] w-32 h-20 border-2 border-purple-400 rounded-lg"
+                           animate={{ scale: [1, 1.02, 1] }}
+                           transition={{ duration: 4, repeat: Infinity }}
+                         >
+                            <span className="absolute -top-6 left-0 bg-purple-400 text-white text-[8px] font-black px-2 py-1 rounded">TRUCK_014</span>
+                         </motion.div>
+                       </>
+                     )}
                   </div>
                </div>
                
@@ -282,41 +404,50 @@ export default function TrafficCommandCenter({ onClose }: TrafficCommandCenterPr
 
             {/* PREDICTIVE INTELLIGENCE */}
             <div className="glass rounded-[3rem] p-8 border-white/5 relative overflow-hidden flex flex-col justify-between">
+               <div className="absolute top-0 right-0 p-8 opacity-5">
+                  <BarChart3 size={100} className="text-purple-400" />
+               </div>
                <div className="flex items-center gap-3 mb-8">
                  <Cpu size={20} className="text-purple-400" />
-                 <h3 className="font-black italic tracking-tight uppercase">Predictive Analysis</h3>
+                 <h3 className="font-black italic tracking-tight uppercase">AI Prediction Engine</h3>
                </div>
                
                <div className="space-y-8">
                   <div className="p-6 bg-white/5 rounded-[2rem] border border-white/5">
                      <div className="flex justify-between items-start mb-4">
                         <div className="space-y-1">
-                           <p className="text-[10px] font-black text-slate-500 uppercase tracking-widest">15 Min Forecast</p>
-                           <p className="text-xl font-black italic">Rising Density</p>
+                           <p className="text-[10px] font-black text-slate-500 uppercase tracking-widest">15-30 Min Forecast</p>
+                           <p className="text-xl font-black italic">{density === 'Critical' ? 'Imminent Gridlock' : density === 'High' ? 'Peak Saturation' : 'Stabilizing Flow'}</p>
                         </div>
-                        <div className="w-10 h-10 rounded-xl bg-red-500/10 flex items-center justify-center text-red-400 border border-red-500/20">
+                        <div className={cn(
+                          "w-10 h-10 rounded-xl flex items-center justify-center border",
+                          density === 'Critical' ? "bg-red-500/10 text-red-400 border-red-500/20" : "bg-purple-500/10 text-purple-400 border-purple-500/20"
+                        )}>
                            <TrendingUp size={20} />
                         </div>
                      </div>
                      <div className="h-2 w-full bg-white/5 rounded-full overflow-hidden">
                         <motion.div 
-                          className="h-full bg-gradient-to-r from-orange-500 to-red-500"
+                          className={cn(
+                            "h-full bg-gradient-to-r",
+                            density === 'Critical' ? "from-red-600 to-black" : "from-orange-500 to-red-500"
+                          )}
                           initial={{ width: "30%" }}
-                          animate={{ width: "85%" }}
+                          animate={{ width: density === 'Critical' ? "98%" : density === 'High' ? "85%" : "45%" }}
                           transition={{ duration: 2, ease: "easeOut" }}
                         />
                      </div>
-                     <p className="mt-4 text-[10px] font-bold text-slate-500 italic">Traffic expected to increase by 24% in the Central Grid.</p>
+                     <p className="mt-4 text-[10px] font-bold text-slate-500 italic">{prediction}</p>
                   </div>
 
                   <div className="grid grid-cols-2 gap-4">
                      <div className="p-5 bg-white/5 rounded-2xl border border-white/5">
-                        <p className="text-[9px] font-black text-slate-600 uppercase mb-2">Peak Period</p>
-                        <p className="text-lg font-black text-white">08:30 <span className="text-[10px] text-slate-500">AM</span></p>
+                        <p className="text-[9px] font-black text-slate-600 uppercase mb-2">Avg Speed</p>
+                        <p className="text-lg font-black text-white">{avgSpeed} <span className="text-[10px] text-slate-500">KM/H</span></p>
                      </div>
                      <div className="p-5 bg-white/5 rounded-2xl border border-white/5">
-                        <p className="text-[9px] font-black text-slate-600 uppercase mb-2">Stability</p>
-                        <p className="text-lg font-black text-white">Low <span className="text-[10px] text-slate-500">Grid</span></p>
+                        <p className="text-[9px] font-black text-slate-600 uppercase mb-2">Wait Time</p>
+                        <p className="text-lg font-black text-white">{currentWaitTime} <span className="text-[10px] text-slate-500">MINS</span></p>
                      </div>
                   </div>
                </div>
@@ -335,7 +466,7 @@ export default function TrafficCommandCenter({ onClose }: TrafficCommandCenterPr
              <div className="absolute -right-4 -top-4 w-32 h-32 bg-cyan-500/5 blur-3xl rounded-full" />
              
              <div className="flex items-center justify-between mb-8">
-                <p className="text-[10px] font-black uppercase tracking-[0.3em] text-slate-500">Live Engine</p>
+                <p className="text-[10px] font-black uppercase tracking-[0.3em] text-slate-500">AI Intelligence Engine</p>
                 <div className="flex items-center gap-2">
                    <div className="w-2 h-2 rounded-full bg-green-500 shadow-[0_0_10px_rgba(34,197,94,0.6)] animate-pulse" />
                    <span className="text-[10px] font-black text-green-400 uppercase tracking-widest">Active</span>
@@ -344,7 +475,7 @@ export default function TrafficCommandCenter({ onClose }: TrafficCommandCenterPr
 
              <div className="space-y-8">
                 <div className="text-center">
-                   <p className="text-[10px] font-black text-slate-600 uppercase tracking-[0.2em] mb-2">Vehicles Detected</p>
+                   <p className="text-[10px] font-black text-slate-600 uppercase tracking-[0.2em] mb-2">Live Vehicle Density</p>
                    <motion.div 
                      key={vehicleCount}
                      initial={{ opacity: 0, scale: 0.9 }}
@@ -357,15 +488,15 @@ export default function TrafficCommandCenter({ onClose }: TrafficCommandCenterPr
 
                 <div className="grid grid-cols-2 gap-4 pt-8 border-t border-white/5">
                    <div className="text-center">
-                      <p className="text-[9px] font-black text-slate-600 uppercase mb-1">Density</p>
+                      <p className="text-[9px] font-black text-slate-600 uppercase mb-1">Status</p>
                       <p className={cn(
                         "text-sm font-black italic",
-                        density === 'High' ? "text-red-400" : "text-green-400"
+                        density === 'Critical' || density === 'High' ? "text-red-400" : "text-green-400"
                       )}>{density}</p>
                    </div>
                    <div className="text-center">
                       <p className="text-[9px] font-black text-slate-600 uppercase mb-1">Confidence</p>
-                      <p className="text-sm font-black italic text-cyan-400">95.4%</p>
+                      <p className="text-sm font-black italic text-cyan-400">98.2%</p>
                    </div>
                 </div>
              </div>
@@ -375,14 +506,17 @@ export default function TrafficCommandCenter({ onClose }: TrafficCommandCenterPr
                 <div className="w-40 h-20 overflow-hidden relative">
                    <div className="w-40 h-40 border-[12px] border-white/5 rounded-full absolute top-0" />
                    <motion.div 
-                     className="w-40 h-40 border-[12px] border-t-cyan-500 border-r-cyan-500 border-transparent rounded-full absolute top-0"
+                     className={cn(
+                       "w-40 h-40 border-[12px] border-t-cyan-500 border-r-cyan-500 border-transparent rounded-full absolute top-0",
+                       density === 'Critical' ? "border-t-red-500 border-r-red-500" : ""
+                     )}
                      initial={{ rotate: -45 }}
-                     animate={{ rotate: 45 }}
-                     transition={{ duration: 2, repeat: Infinity, repeatType: "reverse" }}
+                     animate={{ rotate: density === 'Critical' ? 120 : density === 'High' ? 45 : -20 }}
+                     transition={{ duration: 1 }}
                    />
                    <div className="absolute inset-0 flex flex-col items-center justify-end pb-2">
                       <p className="text-[8px] font-black text-slate-500 uppercase">Load</p>
-                      <p className="text-lg font-black italic">82%</p>
+                      <p className="text-lg font-black italic">{density === 'Critical' ? '98%' : density === 'High' ? '82%' : '44%'}</p>
                    </div>
                 </div>
              </div>
@@ -454,7 +588,7 @@ export default function TrafficCommandCenter({ onClose }: TrafficCommandCenterPr
                    <p className="text-[9px] font-black text-slate-500 uppercase">Est. Saving</p>
                    <span className="px-3 py-1 bg-green-500/20 text-green-400 rounded-md text-[9px] font-black uppercase">Faster</span>
                 </div>
-                <p className="text-3xl font-black text-white italic tracking-tighter">-08:42 <span className="text-xs text-slate-500">MINS</span></p>
+                <p className="text-3xl font-black text-white italic tracking-tighter">-{Math.max(2, currentWaitTime - 3)}:{(Math.random() * 60).toFixed(0).padStart(2, '0')} <span className="text-xs text-slate-500">MINS</span></p>
              </div>
 
              <button className="w-full neon-gradient py-5 rounded-2xl text-black font-black text-xs uppercase tracking-widest shadow-[0_0_30px_rgba(34,211,238,0.2)] hover:scale-[1.02] active:scale-[0.98] transition-all flex items-center justify-center gap-3">

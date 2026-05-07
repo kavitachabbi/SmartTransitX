@@ -3,6 +3,7 @@ import Sidebar from "@/components/Sidebar";
 import DashboardNav from "@/components/DashboardNav";
 import { motion, AnimatePresence } from "framer-motion";
 import { useState, useEffect } from "react";
+import { insforge } from "@/lib/insforge";
 import { 
   TrendingUp, 
   Users, 
@@ -22,7 +23,7 @@ import {
 } from "lucide-react";
 import { AnimatedCounter } from "@/components/ui/AnimatedCounter";
 import { Skeleton } from "@/components/ui/Skeleton";
-import { useToast, ToastContainer } from "@/components/ui/Toast";
+import { useToast } from "@/components/ui/Toast";
 import { useAuth } from "@/context/AuthContext";
 import { useRouter } from "next/navigation";
 import { cn } from "@/lib/utils";
@@ -32,42 +33,101 @@ import TrafficCommandCenter from "@/components/TrafficCommandCenter";
 import ComplaintManagement from "@/components/ComplaintManagement";
 import TrafficAlerts from "@/components/TrafficAlerts";
 import LiveMapPanel from "@/components/LiveMapPanel";
-
-const initialReports = [
-  { id: "#RT-2091", user: "John Doe", location: "5th Avenue, NYC", priority: "High", status: "In Progress", time: "10m ago" },
-  { id: "#RT-2088", user: "Jane Smith", location: "Main St, Brooklyn", priority: "Medium", status: "Pending", time: "45m ago" },
-  { id: "#RT-2085", user: "Mike Ross", location: "Broadway, NYC", priority: "High", status: "Resolved", time: "2h ago" },
-  { id: "#RT-2082", user: "Sarah Connor", location: "Queens Blvd", priority: "Low", status: "Pending", time: "5h ago" },
-  { id: "#RT-2079", user: "Harvey Specter", location: "Wall St, NYC", priority: "High", status: "In Progress", time: "8h ago" },
-];
+import { getDashboardStats, getAllPotholeReports } from "@/lib/api";
+import { useRealtime } from "@/context/RealtimeContext";
 
 export default function AdminDashboard() {
   const { user, isLoading } = useAuth();
   const router = useRouter();
   const [activeTab, setActiveTab] = useState("overview");
   const [isDataLoading, setIsDataLoading] = useState(true);
-  const [reports, setReports] = useState(initialReports);
-  const { toasts, showToast, removeToast } = useToast();
+  const [reports, setReports] = useState<any[]>([]);
+  const [stats, setStats] = useState({
+    totalPotholes: 0,
+    resolvedPotholes: 0,
+    activeTrafficReports: 0,
+    activeAlerts: 0
+  });
+  
+  const { isConnected, subscribeToChannel } = useRealtime();
+  const { showToast } = useToast();
 
   useEffect(() => {
-    if (!isLoading && (!user || user.role !== "admin")) {
+    if (!isLoading && (!user || user.role !== "authority")) {
       router.push("/");
     }
   }, [user, isLoading, router]);
 
   useEffect(() => {
-    const timer = setTimeout(() => {
-      setIsDataLoading(false);
-      showToast("Satellite links established. Data grid synchronized.", "success");
-    }, 1500);
-    return () => clearTimeout(timer);
-  }, []);
+    async function loadData() {
+      setIsDataLoading(true);
+      try {
+        const [dashboardStats, allReports] = await Promise.all([
+          getDashboardStats(),
+          getAllPotholeReports()
+        ]);
+        setStats(dashboardStats);
+        
+        const mappedReports = allReports.map(r => ({
+          id: r.id,
+          location_name: r.location_name,
+          user: r.user_id.slice(0, 8),
+          status: r.status,
+          priority: r.severity.charAt(0).toUpperCase() + r.severity.slice(1),
+          time: new Date(r.created_at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
+          image: r.image_url
+        }));
+        
+        setReports(mappedReports);
+        showToast("Satellite links established. Data grid synchronized.", "success");
+      } catch (err) {
+        console.error("Dashboard data load failed:", err);
+      } finally {
+        setIsDataLoading(false);
+      }
+    }
+
+    loadData();
+
+    if (isConnected) {
+      subscribeToChannel('potholes');
+      subscribeToChannel('alerts');
+
+      const handlePotholeUpdate = async () => {
+        const [newStats, newReports] = await Promise.all([
+          getDashboardStats(),
+          getAllPotholeReports()
+        ]);
+        setStats(newStats);
+        
+        const mappedReports = newReports.map(r => ({
+          id: r.id,
+          location_name: r.location_name,
+          user: r.user_id.slice(0, 8),
+          status: r.status,
+          priority: r.severity.charAt(0).toUpperCase() + r.severity.slice(1),
+          time: new Date(r.created_at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
+          image: r.image_url
+        }));
+        
+        setReports(mappedReports);
+      };
+
+      insforge.realtime.on('pothole_created', handlePotholeUpdate);
+      insforge.realtime.on('pothole_updated', handlePotholeUpdate);
+
+      return () => {
+        insforge.realtime.off('pothole_created', handlePotholeUpdate);
+        insforge.realtime.off('pothole_updated', handlePotholeUpdate);
+      };
+    }
+  }, [isConnected, subscribeToChannel, showToast]);
 
   if (isLoading || !user) return null;
 
   const renderContent = () => {
     switch (activeTab) {
-      case "overview": return <OverviewPanel reports={reports} isDataLoading={isDataLoading} />;
+      case "overview": return <OverviewPanel reports={reports} isDataLoading={isDataLoading} stats={stats} />;
       case "potholes": return <PotholeReportsPanel reports={reports} />;
       case "traffic": return <TrafficCommandCenter onClose={() => setActiveTab("overview")} />;
       case "complaints": return <ComplaintManagement onClose={() => setActiveTab("overview")} />;
@@ -80,7 +140,7 @@ export default function AdminDashboard() {
 
   return (
     <div className="min-h-screen bg-[#020617] text-white selection:bg-cyan-500/30">
-      <ToastContainer toasts={toasts} removeToast={removeToast} />
+
       <Sidebar activeTab={activeTab} onTabChange={setActiveTab} />
       
       <main className="lg:ml-64 transition-all duration-300">
@@ -168,14 +228,14 @@ function AnalyticsPanel() {
 }
 
 // --- OVERVIEW PANEL ---
-function OverviewPanel({ reports, isDataLoading }: any) {
+function OverviewPanel({ reports, isDataLoading, stats }: any) {
   const [filter, setFilter] = useState("All");
   const [searchQuery, setSearchQuery] = useState("");
 
   const filteredReports = reports.filter((r: any) => {
     const matchesFilter = filter === "All" || r.priority === filter;
-    const matchesSearch = r.location.toLowerCase().includes(searchQuery.toLowerCase()) || 
-                          r.id.toLowerCase().includes(searchQuery.toLowerCase());
+    const matchesSearch = (r.location_name || r.location || "").toLowerCase().includes(searchQuery.toLowerCase()) || 
+                          (r.id || "").toLowerCase().includes(searchQuery.toLowerCase());
     return matchesFilter && matchesSearch;
   });
 
@@ -201,12 +261,12 @@ function OverviewPanel({ reports, isDataLoading }: any) {
           </button>
         </div>
       </div>
-
+      
       {/* Stats Grid */}
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-8">
         {[
-          { label: "Active Incident", value: 2543, change: "+12%", icon: <AlertTriangle />, color: "blue" },
-          { label: "Resolved Today", value: 1892, change: "+5%", icon: <CheckCircle2 />, color: "green" },
+          { label: "Active Incidents", value: stats.totalPotholes, change: "+12%", icon: <AlertTriangle />, color: "blue" },
+          { label: "Resolved Today", value: stats.resolvedPotholes, change: "+5%", icon: <CheckCircle2 />, color: "green" },
           { label: "Fleet Status", value: 651, change: "-2%", icon: <Clock />, color: "orange" },
           { label: "Network Load", value: "94%", change: "+18%", icon: <Activity />, color: "purple" },
         ].map((stat, idx) => (
@@ -274,7 +334,7 @@ function OverviewPanel({ reports, isDataLoading }: any) {
                     <tr key={report.id} className="group hover:bg-white/[0.03] transition-all">
                       <td className="py-6 font-mono text-xs text-cyan-400 font-black">{report.id}</td>
                       <td className="py-6">
-                        <p className="text-sm font-bold text-slate-200 mb-0.5">{report.location}</p>
+                        <p className="text-sm font-bold text-slate-200 mb-0.5">{report.location_name}</p>
                         <p className="text-[10px] text-slate-500 font-medium">Logged by {report.user}</p>
                       </td>
                       <td className="py-6">
@@ -352,7 +412,7 @@ function PotholeReportsPanel({ reports }: any) {
                     <span className="text-[10px] font-black text-cyan-400 uppercase tracking-widest">{report.id}</span>
                     <span className="text-[10px] font-black text-slate-500 uppercase tracking-widest">{report.time}</span>
                  </div>
-                 <h4 className="text-xl font-black italic text-white group-hover:text-cyan-400 transition-colors uppercase">{report.location}</h4>
+                 <h4 className="text-xl font-black italic text-white group-hover:text-cyan-400 transition-colors uppercase">{report.location_name}</h4>
                  <div className="flex items-center gap-3 pt-4 border-t border-white/5">
                     <button className="flex-1 py-3 rounded-xl bg-cyan-500/10 text-cyan-400 text-[10px] font-black uppercase tracking-widest border border-cyan-500/20 hover:bg-cyan-500/20 transition-all">
                        Deploy Repair
